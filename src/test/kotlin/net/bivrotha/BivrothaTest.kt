@@ -59,6 +59,21 @@ class BivrothaTest {
         assertTrue("consent.revoke" in e.bodies.last())
     }
 
+    // Android passes context.filesDir (app-private, may not exist yet on first run, survives process death).
+    @Test fun androidFilesDirLifecycle() {
+        val e = Edge(); val d = File(tmp(), "files/bivrotha")
+        e.offline = true
+        val c1 = Bivrotha("pk", d, transport = e)
+        c1.setConsent(Consent.GRANTED); c1.track("a")
+        assertTrue(File(d, "bvr_q.jsonl").exists() && File(d, "bvr_aid").exists())
+        val id = File(d, "bvr_aid").readText()
+        e.offline = false
+        val c2 = Bivrotha("pk", d, transport = e) // process restart: new instance, same dir
+        c2.setConsent(Consent.GRANTED)
+        assertTrue(id in e.bodies[0])
+        assertEquals(id, File(d, "bvr_aid").readText())
+    }
+
     // Shared with sdk/react-native and sdk/swift; the JDK has no JSON parser, so a tiny one reads the cases.
     @Test fun sharedConformance() {
         val root = parseJson(File("../react-native/mobile-conformance.json").readText()) as Map<*, *>
