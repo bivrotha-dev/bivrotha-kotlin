@@ -58,4 +58,58 @@ class BivrothaTest {
         assertFalse(File(d, "bvr_q.jsonl").exists())
         assertTrue("consent.revoke" in e.bodies.last())
     }
+
+    // Shared with sdk/react-native and sdk/swift; the JDK has no JSON parser, so a tiny one reads the cases.
+    @Test fun sharedConformance() {
+        val root = parseJson(File("../react-native/mobile-conformance.json").readText()) as Map<*, *>
+        val cases = root["cases"] as List<*>
+        assertTrue(cases.isNotEmpty())
+        for (c in cases.map { it as Map<*, *> }) {
+            val name = c["name"] as String
+            val e = Edge(); val d = tmp()
+            val mk = { Bivrotha("pk", d, "https://e", transport = e) }
+            var client = mk()
+            for (st in (c["steps"] as List<*>).map { it as Map<*, *> }) when (st["do"]) {
+                "track" -> client.track(st["name"] as String)
+                "flush" -> client.flush()
+                "consent" -> client.setConsent(Consent.valueOf((st["state"] as String).uppercase()))
+                "net" -> { e.offline = st["state"] == "offline"; e.status = if (st["state"] == "503") 503 else 200 }
+                "restart" -> client = mk()
+                else -> throw AssertionError("$name: unknown step")
+            }
+            val want = c["expect"] as Map<*, *>
+            val sent = e.bodies.map { b -> Regex(""""eventName":"([^"]*)"""").findAll(b).map { it.groupValues[1] }.toList() }
+            assertEquals(want["sent"], sent, name)
+            (want["path"] as String?)?.let { assertEquals("https://e$it", e.urls.first(), name) }
+            if (want["storageEmpty"] == true) assertFalse(d.exists(), name)
+            if (want["queueEmpty"] == true) assertTrue(File(d, "bvr_q.jsonl").let { !it.exists() || it.readText().isBlank() }, name)
+        }
+    }
+}
+
+private fun parseJson(src: String): Any? {
+    var i = 0
+    fun ws() { while (src[i].isWhitespace()) i++ }
+    fun str(): String {
+        val sb = StringBuilder(); i++
+        while (src[i] != '"') {
+            if (src[i] == '\\') { i++; when (val ch = src[i]) { 'n' -> sb.append('\n'); 'u' -> { sb.append(src.substring(i + 1, i + 5).toInt(16).toChar()); i += 4 }; else -> sb.append(ch) } } else sb.append(src[i])
+            i++
+        }
+        i++; return sb.toString()
+    }
+    fun value(): Any? {
+        ws()
+        return when (src[i]) {
+            '{' -> { i++; val m = LinkedHashMap<String, Any?>(); ws()
+                if (src[i] == '}') i++ else while (true) { ws(); val k = str(); ws(); i++; m[k] = value(); ws(); if (src[i++] == '}') break }
+                m }
+            '[' -> { i++; val l = ArrayList<Any?>(); ws()
+                if (src[i] == ']') i++ else while (true) { l.add(value()); ws(); if (src[i++] == ']') break }
+                l }
+            '"' -> str()
+            else -> { val j = i; while (src[i] !in ",}] \n\r\t") i++; when (val t = src.substring(j, i)) { "true" -> true; "false" -> false; "null" -> null; else -> t.toDouble() } }
+        }
+    }
+    return value()
 }
