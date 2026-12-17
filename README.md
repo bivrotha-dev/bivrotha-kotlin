@@ -36,6 +36,21 @@ val recs = bvr.recommend(RecommendRequest(slot = "home", strategy = "for_you"))
 // recs.recId goes on recommendation_shown / clicked; items carry id, score, reason, fields
 ```
 
+### Lifecycle, groups and the kill switch
+
+```kotlin
+val life = AppLifecycle(bvr) // app_opened (cold, then each foreground) / app_backgrounded + flush
+ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+    override fun onStart(owner: LifecycleOwner) = life.onForeground()
+    override fun onStop(owner: LifecycleOwner) = life.onBackground()
+})
+bvr.group("org_9", mapOf("plan" to "pro")) // later events carry $group_id
+bvr.alias(previousAnonId)
+bvr.refreshConfig() // enabled: false in the property's SDK config stops all tracking
+```
+
+Play data safety: see [DATA_SAFETY.md](DATA_SAFETY.md).
+
 Calls do blocking I/O: run them off the main thread (`Dispatchers.IO`). Call `flush()` from
 `onStop`. Behaviour (consent states, at-least-once batches, UUIDv7 ids, fail-closed personalization)
 matches every other mobile SDK.

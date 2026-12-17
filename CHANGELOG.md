@@ -6,6 +6,13 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `alias(previousId)` and `group(id, traits)`; after `group`, events carry `$group_id` (never the
+  consent revoke notice). Same event shapes as the browser SDK.
+- `refreshConfig()` reads `GET /v1/sdk-config`; `enabled: false` is the remote kill switch: held
+  and queued events are purged and nothing is tracked until a later config re-enables it.
+- App lifecycle: `appOpened(cold)`, `appBackgrounded()` and `AppLifecycle` (no Android
+  dependency; wire it to `ProcessLifecycleOwner`, see the README).
+- `DATA_SAFETY.md`: what to declare in the Google Play data safety form.
 - `recommend(RecommendRequest)` sends the one recommend body and returns `Recommendations` (`recId`, `strategy`, `fallback`, items with `reason` and catalog `fields`).
 - Flags ruleset v2: `decision`, `value` and `traits` on `variant` (typed values, ordered rules, environments, schedules); `Flags.evaluate(Flag, FlagContext)`, `Condition`, `Rule`, `FlagDecision`. Exposure is deduped per flag, variant and subject. Pinned to the engine by `sdk/flags-v2-vectors.json`.
 

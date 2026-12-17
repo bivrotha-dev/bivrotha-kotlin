@@ -173,6 +173,8 @@ class Bivrotha(
     private var flagDoc: Map<String, Flag>? = null
     private var flagEnv: String? = null
     private val exposed = HashSet<String>()
+    private var groupId: String? = null
+    private var killed = false
 
     val consent: Consent @Synchronized get() = status
     val personalization: Boolean @Synchronized get() = personalizationOn
@@ -229,6 +231,7 @@ class Bivrotha(
 
     @Synchronized
     fun track(name: String, attrs: Map<String, Any?> = emptyMap()) {
+        if (killed) return // remote kill switch: not even held
         val e = make(name, attrs)
         when (status) {
             Consent.DENIED -> {}
@@ -244,8 +247,41 @@ class Bivrotha(
     @Synchronized
     fun identify(id: String) { accountId = id; track("identify") }
 
+    /** Links a previous id (for example a pre-login anonymous id) to the current subject. */
+    fun alias(previousId: String) = track("alias", mapOf("previousId" to previousId))
+
+    /** Associates the user with a group (company, store, team); later events carry `$group_id`. */
+    @Synchronized
+    fun group(id: String, traits: Map<String, Any?> = emptyMap()) {
+        groupId = id
+        track("group", traits + mapOf("groupId" to id))
+    }
+
+    /** App lifecycle: call on foreground (`cold` on first launch). See [AppLifecycle]. */
+    fun appOpened(cold: Boolean = false) = track("app_opened", mapOf("cold" to cold))
+
+    /** App lifecycle: call when the app leaves the foreground; tracks and flushes. */
+    @Synchronized
+    fun appBackgrounded() { track("app_backgrounded"); flush() }
+
+    /**
+     * Fetches the property's remote SDK config. `enabled: false` is the kill switch: queued
+     * events are purged and nothing is tracked until a later config re-enables it.
+     */
+    @Synchronized
+    fun refreshConfig(): Map<String, Any?> {
+        val (code, body) = reader.send("$endpoint/v1/sdk-config?k=$k", null)
+        if (code !in 200..299) throw BivrothaException(code)
+        @Suppress("UNCHECKED_CAST")
+        val cfg = parseJson(body) as? Map<String, Any?> ?: emptyMap()
+        killed = cfg["enabled"] == false
+        if (killed) { mem.clear(); queueFile.delete() }
+        return cfg
+    }
+
     @Synchronized
     fun reset() {
+        groupId = null
         accountId = null; anon = uuidv7(); mem.clear(); queueFile.delete(); flagDoc = null; exposed.clear()
         if (status == Consent.GRANTED) idFile.writeText(anon)
     }
@@ -377,7 +413,10 @@ class Bivrotha(
         tmp.renameTo(queueFile)
     }
 
-    private fun make(name: String, attrs: Map<String, Any?>): String {
+    private fun make(name: String, raw: Map<String, Any?>): String {
+        val g = groupId
+        val grouped = g != null && name != "consent.revoke" && "\$group_id" !in raw
+        val attrs = if (grouped) raw + mapOf("\$group_id" to g) else raw
         val acct = accountId?.let { ""","accountId":${js(it)}""" } ?: ""
         return """{"eventId":${js(uuidv7())},"eventName":${js(name)},"schemaVersion":1,""" +
             """"occurredAt":${js(Instant.now().toString())},"subject":{"propertyIdScoped":${js(anon)}$acct},""" +
