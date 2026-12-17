@@ -39,7 +39,70 @@ data class Flag(
     val audience: String? = null,
     val rolloutPct: Double? = null,
 )
-data class RecItem(val id: String, val score: Double)
+data class RecReason(val code: String?, val text: String?, val itemId: String?)
+data class RecItem(
+    val id: String,
+    val score: Double,
+    val reason: RecReason? = null,
+    /** Catalog fields as returned (title, url, image, price, currency, ...). */
+    val fields: Map<String, Any?> = emptyMap(),
+)
+
+/** The recommend response. Send [recId] with recommendation_shown / clicked / converted. */
+data class Recommendations(
+    val recId: String?,
+    val strategy: String?,
+    val fallback: String?,
+    val items: List<RecItem>,
+)
+
+/** The one recommend body (docs/recommendations.md). Every field is optional. */
+data class RecommendRequest(
+    val slot: String? = null,
+    val catalog: String? = null,
+    val strategy: String? = null,
+    val itemId: String? = null,
+    val segmentId: String? = null,
+    val candidateIds: List<String>? = null,
+    val seenIds: List<String>? = null,
+    /** Sent as-is: see docs/recommendations.md section 6. */
+    val filters: Map<String, Any?>? = null,
+    val rules: Map<String, Any?>? = null,
+    val limit: Int? = null,
+    val purpose: String? = null,
+    val fields: List<String>? = null,
+) {
+    internal fun body(subject: String?): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "subject" to subject, "slot" to slot, "catalog" to catalog, "strategy" to strategy,
+        "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "seenIds" to seenIds,
+        "filters" to filters, "rules" to rules, "limit" to limit, "purpose" to purpose, "fields" to fields,
+    ).filterValues { it != null }
+}
+
+internal fun parseRecommendations(body: String): Recommendations {
+    val m = parseJson(body) as? Map<*, *> ?: emptyMap<String, Any?>()
+    val items = (m["items"] as? List<*>).orEmpty().mapNotNull {
+        val i = it as? Map<*, *> ?: return@mapNotNull null
+        val id = (i["id"] ?: i["itemId"]) as? String ?: return@mapNotNull null
+        val r = i["reason"] as? Map<*, *>
+        RecItem(
+            id, (i["score"] as? Double) ?: 0.0, // protojson omits zero doubles
+            r?.let { RecReason(it["code"] as? String, it["text"] as? String, it["itemId"] as? String) },
+            i.entries.filter { e -> e.key !in setOf("id", "itemId", "score", "reason") }
+                .associate { e -> e.key.toString() to e.value },
+        )
+    }
+    val str = { k: String -> m[k] as? String }
+    return Recommendations(str("recId"), str("strategy"), str("fallback"), items)
+}
+
+/** JSON for nested maps and lists (request bodies); event attributes stay flat. */
+internal fun deepJson(v: Any?): String = when (v) {
+    is Map<*, *> ->
+        v.entries.joinToString(",", "{", "}") { "${js(it.key.toString())}:${deepJson(it.value)}" }
+    is Iterable<*> -> v.joinToString(",", "[", "]") { deepJson(it) }
+    else -> value(v)
+}
 
 val defaultTransport = Transport { url, body ->
     http.send(
@@ -209,17 +272,25 @@ class Bivrotha(
         return out
     }
 
-    /** Ranks candidate item ids for this user; empty without personalization consent. */
-    fun recommend(candidateIds: List<String>, limit: Int = 6): List<RecItem> {
-        val sid = synchronized(this) { if (!canPersonalize()) return emptyList(); subjectId }
-        val req = """{"subjectId":${js(sid)},"purpose":"PURPOSE_RECOMMENDATIONS",""" +
-            """"candidateIds":[${candidateIds.joinToString(",") { js(it) }}],"limit":$limit}"""
-        val (code, body) = reader.send("$endpoint/v1/recommend?k=$k", req)
-        if (code !in 200..299) throw BivrothaException(code)
-        return ((parseJson(body) as? Map<*, *>)?.get("items") as? List<*>).orEmpty().mapNotNull {
-            val m = it as? Map<*, *> ?: return@mapNotNull null
-            RecItem(m["itemId"] as? String ?: return@mapNotNull null, (m["score"] as? Double) ?: 0.0)
+    /**
+     * The one recommend body (docs/recommendations.md). Without consent nothing is sent and the result
+     * is empty; with consent but no personalization the subject is left out, so the edge answers
+     * non-personally (trending, then popular).
+     */
+    fun recommend(q: RecommendRequest): Recommendations {
+        val subject = synchronized(this) {
+            if (status != Consent.GRANTED) return Recommendations(null, null, "no_consent", emptyList())
+            if (personalizationOn) subjectId else null
         }
+        val (code, body) = reader.send("$endpoint/v1/recommend?k=$k", deepJson(q.body(subject)))
+        if (code !in 200..299) throw BivrothaException(code)
+        return parseRecommendations(body)
+    }
+
+    /** Re-ranks candidate item ids for this user (`candidateIds` mode); empty without personalization. */
+    fun recommend(candidateIds: List<String>, limit: Int = 6): List<RecItem> {
+        if (synchronized(this) { !canPersonalize() }) return emptyList()
+        return recommend(RecommendRequest(candidateIds = candidateIds, limit = limit)).items
     }
 
     private fun post(events: List<String>): Int {

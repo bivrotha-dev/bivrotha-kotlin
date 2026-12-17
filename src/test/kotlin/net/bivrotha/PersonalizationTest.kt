@@ -64,9 +64,30 @@ class PersonalizationTest {
         assertEquals("https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization", r.calls.last().first)
         assertEquals(listOf(RecItem("b", 2.0), RecItem("a", 0.0)), c.recommend(listOf("a", "b"), limit = 2))
         val body = parseJson(r.calls.last().second!!) as Map<*, *>
-        assertEquals("acct 1", body["subjectId"])
-        assertEquals("PURPOSE_RECOMMENDATIONS", body["purpose"])
+        assertEquals("acct 1", body["subject"])
         assertEquals(listOf("a", "b"), body["candidateIds"])
+        assertFalse(body.containsKey("subjectId"))
+    }
+
+    @Test fun recommendSendsTheOneBodyAndIsNonPersonalWithoutPersonalization() {
+        val r = ReadEdge().apply {
+            routes["/v1/recommend"] = """{"recId":"r1","strategy":"trending","items":[{"id":"x",""" +
+                """"score":3,"reason":{"code":"trending","text":"Trending now"},"title":"Shoe"}]}"""
+        }
+        val c = make(r, Edge())
+        assertTrue(c.recommend(RecommendRequest(slot = "home")).items.isEmpty())
+        assertTrue(r.calls.isEmpty()) // no consent: nothing sent
+        c.setConsent(Consent.GRANTED)
+        val out = c.recommend(RecommendRequest(catalog = "shop", strategy = "similar", itemId = "sku-1",
+            filters = mapOf("inStock" to true, "price" to mapOf("max" to 100)), limit = 4))
+        assertEquals("r1", out.recId)
+        assertEquals("trending", out.items.single().reason?.code)
+        assertEquals("Shoe", out.items.single().fields["title"])
+        val body = parseJson(r.calls.last().second!!) as Map<*, *>
+        assertFalse(body.containsKey("subject")) // personalization off: non-personal answer
+        assertEquals("similar", body["strategy"])
+        assertEquals(mapOf("inStock" to true, "price" to mapOf("max" to 100.0)), body["filters"])
+        assertEquals(4.0, body["limit"])
     }
 
     @Test fun personalizationSurvivesRestartAndRevokePurges() {

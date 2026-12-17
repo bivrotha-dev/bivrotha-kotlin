@@ -31,6 +31,9 @@ bvr.setPushToken(fcmToken)
 val v = bvr.variant("checkout_v2", fallback = "control")
 val interests = bvr.features(listOf("interest.*"))
 val ranked = bvr.recommend(listOf("l_1", "l_2"), limit = 2)
+// The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
+val recs = bvr.recommend(RecommendRequest(slot = "home", strategy = "for_you"))
+// recs.recId goes on recommendation_shown / clicked; items carry id, score, reason, fields
 ```
 
 Calls do blocking I/O: run them off the main thread (`Dispatchers.IO`). Call `flush()` from
