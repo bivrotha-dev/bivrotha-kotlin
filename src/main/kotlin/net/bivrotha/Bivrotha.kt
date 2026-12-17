@@ -30,7 +30,21 @@ val defaultReader = Reader { url, body ->
 
 class BivrothaException(val status: Int) : Exception("bivrotha: status $status")
 
-data class Variant(val key: String, val weight: Double)
+/** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
+data class Variant(val key: String, val weight: Double, val value: Any? = null)
+
+/** [attr]: `audience`, `environment`, `subject` or `trait.<name>`. */
+data class Condition(val attr: String, val op: String, val value: Any? = null)
+
+/** All conditions must match; then [variant] for everyone, else a [rolloutPct] weighted split. */
+data class Rule(
+    val conditions: List<Condition> = emptyList(),
+    val variant: String? = null,
+    val rolloutPct: Double? = null,
+    val id: String? = null,
+)
+
+/** Flags ruleset v2 (docs/flags.md); mirrors engine/crates/experiment `Flag`. */
 data class Flag(
     val key: String,
     val enabled: Boolean,
@@ -38,6 +52,25 @@ data class Flag(
     val variants: List<Variant>,
     val audience: String? = null,
     val rolloutPct: Double? = null,
+    val type: String = "string",
+    val rules: List<Rule> = emptyList(),
+    val environments: List<String> = emptyList(),
+    val startAt: String? = null,
+    val endAt: String? = null,
+)
+
+/** [exposure] is true only for a random assignment: one `$exposure` event is due. */
+data class FlagDecision(val variant: String, val value: Any?, val exposure: Boolean)
+
+/** [subject]: the account id once known (sticky across devices), else the anonymous id. */
+data class FlagContext(
+    val subject: String,
+    val personalization: Boolean = true,
+    val segments: List<String> = emptyList(),
+    val traits: Map<String, Any?> = emptyMap(),
+    val environment: String? = null,
+    /** Unix ms for the schedule check; null skips it. */
+    val now: Long? = null,
 )
 data class RecReason(val code: String?, val text: String?, val itemId: String?)
 data class RecItem(
@@ -138,6 +171,7 @@ class Bivrotha(
     private var accountId: String? = null
     private var screenName: String? = null
     private var flagDoc: Map<String, Flag>? = null
+    private var flagEnv: String? = null
     private val exposed = HashSet<String>()
 
     val consent: Consent @Synchronized get() = status
@@ -235,21 +269,58 @@ class Bivrotha(
 
     private val k get() = URLEncoder.encode(propertyKey, "UTF-8")
 
-    /** Variant for [key], evaluated locally; fails closed to [fallback] without personalization consent. */
+    /**
+     * Flag decision for [key], evaluated locally (ruleset v2: ordered rules, typed values,
+     * schedule, environment). Bucketed by the account id once identified, so the variant follows
+     * the person across devices (FLG-3). Fails closed to [fallback] without personalization consent.
+     */
     @Synchronized
-    fun variant(key: String, segments: List<String> = emptyList(), fallback: String = "control"): String {
-        if (!canPersonalize()) return fallback
+    fun decision(
+        key: String,
+        segments: List<String> = emptyList(),
+        traits: Map<String, Any?> = emptyMap(),
+        fallback: String = "control",
+    ): FlagDecision {
+        val miss = FlagDecision(fallback, fallback, false)
+        if (!canPersonalize()) return miss
         val doc = flagDoc ?: try {
             val (code, body) = reader.send("$endpoint/v1/flags?k=$k", null)
-            if (code !in 200..299) return fallback
-            parseFlags(body).also { flagDoc = it }
+            if (code !in 200..299) return miss
+            val (env, flags) = parseFlagDoc(body)
+            flagEnv = env
+            flags.also { flagDoc = it }
         } catch (_: Exception) {
-            return fallback // a flag read must never crash the app
+            return miss // a flag read must never crash the app
         }
-        val flag = doc[key] ?: return fallback
-        val (v, exposure) = Flags.evaluate(flag, subjectId, segments)
-        if (exposure && exposed.add(key)) track("\$exposure", mapOf("flag" to key, "variant" to v))
-        return v
+        val flag = doc[key] ?: return miss
+        val subject = subjectId
+        val ctx = FlagContext(subject, true, segments, traits, flagEnv, System.currentTimeMillis())
+        val d = Flags.evaluate(flag, ctx)
+        if (d.exposure && exposed.add("$key\u0000${d.variant}\u0000$subject")) {
+            track("\$exposure", mapOf("flag" to key, "variant" to d.variant))
+        }
+        return d
+    }
+
+    /** Variant key for [key]; see [decision]. */
+    fun variant(
+        key: String,
+        segments: List<String> = emptyList(),
+        traits: Map<String, Any?> = emptyMap(),
+        fallback: String = "control",
+    ): String = decision(key, segments, traits, fallback).variant
+
+    /** Typed value (FLG-5): [fallback] without consent, for an unknown flag or another type. */
+    inline fun <reified T> value(
+        key: String,
+        fallback: T,
+        segments: List<String> = emptyList(),
+        traits: Map<String, Any?> = emptyMap(),
+    ): T {
+        val miss = "\u0000miss"
+        val d = decision(key, segments, traits, miss)
+        if (d.variant == miss) return fallback
+        return d.value as? T ?: fallback
     }
 
     /** Re-reads the flag document on the next [variant] call. */
@@ -363,19 +434,90 @@ object Flags {
         return (h ushr 11).toDouble() / (1L shl 53).toDouble()
     }
 
+    /** v1 signature kept for callers: no traits, environment or clock. */
     fun evaluate(f: Flag, subject: String, segments: List<String> = emptyList()): Pair<String, Boolean> {
-        val def = f.defaultVariant to false
-        val total = f.variants.sumOf { it.weight }
-        if (!f.enabled || total == 0.0 || subject.isEmpty()) return def
-        if (!f.audience.isNullOrEmpty() && f.audience !in segments) return def
-        val pct = (f.rolloutPct ?: 100.0).coerceIn(0.0, 100.0)
-        if (bucket("rollout", f.key, subject) * 100 >= pct) return def
-        var at = bucket("variant", f.key, subject) * total
-        for (v in f.variants) {
-            if (at < v.weight) return v.key to true
-            at -= v.weight
+        val d = evaluate(f, FlagContext(subject, segments = segments))
+        return d.variant to d.exposure
+    }
+
+    /** RFC 3339 to Unix ms; null when malformed (the bound is then ignored, like the engine). */
+    internal fun parseMs(s: String?): Long? =
+        if (s.isNullOrEmpty()) null
+        else try {
+            java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli()
+        } catch (_: java.time.format.DateTimeParseException) {
+            null
         }
-        return def
+
+    private fun same(a: Any?, b: Any?): Boolean =
+        if (a is Number && b is Number) a.toDouble() == b.toDouble() else a == b
+
+    /** One targeting condition; a missing attribute only satisfies the negative operators. */
+    fun matches(c: Condition, ctx: FlagContext): Boolean {
+        val actual: Any? = when {
+            c.attr == "audience" -> ctx.segments
+            c.attr == "environment" -> ctx.environment
+            c.attr == "subject" -> ctx.subject
+            c.attr.startsWith("trait.") -> ctx.traits[c.attr.substring(6)]
+            else -> null
+        }
+        val list = c.value as? List<*> ?: listOf(c.value)
+        fun anyIn(a: Any?) = (a as? List<*> ?: listOf(a)).any { x -> list.any { same(x, it) } }
+        fun cmp(a: Any?): Int? = when {
+            a is Number && c.value is Number -> a.toDouble().compareTo((c.value as Number).toDouble())
+            a is String && c.value is String -> a.compareTo(c.value as String)
+            else -> null
+        }
+        when (c.op) {
+            "exists" -> return actual != null
+            "not_exists" -> return actual == null
+            "not_in", "neq" -> return actual == null || !anyIn(actual)
+        }
+        if (actual == null) return false
+        return when (c.op) {
+            "in", "eq" -> anyIn(actual)
+            "gt" -> (cmp(actual) ?: return false) > 0
+            "gte" -> (cmp(actual) ?: return false) >= 0
+            "lt" -> (cmp(actual) ?: return false) < 0
+            "lte" -> (cmp(actual) ?: return false) <= 0
+            "contains" -> when (actual) {
+                is String -> (c.value as? String)?.let { actual.contains(it) } ?: false
+                is List<*> -> actual.any { same(it, c.value) }
+                else -> false
+            }
+            else -> false
+        }
+    }
+
+    /** Pure local evaluation of ruleset v2; mirrors the engine so server and SDK agree. */
+    fun evaluate(f: Flag, ctx: FlagContext): FlagDecision {
+        fun decide(k: String, exposure: Boolean) =
+            FlagDecision(k, f.variants.firstOrNull { it.key == k }?.value ?: k, exposure)
+        val def = decide(f.defaultVariant, false)
+        val total = f.variants.sumOf { it.weight }
+        if (!ctx.personalization || !f.enabled || total == 0.0 || ctx.subject.isEmpty()) return def
+        if (f.environments.isNotEmpty() && ctx.environment !in f.environments) return def
+        if (ctx.now != null) {
+            val start = parseMs(f.startAt)
+            val end = parseMs(f.endAt)
+            if ((start != null && ctx.now < start) || (end != null && ctx.now >= end)) return def
+        }
+        fun split(pct: Double): FlagDecision {
+            if (bucket("rollout", f.key, ctx.subject) * 100 >= pct.coerceIn(0.0, 100.0)) return def
+            var at = bucket("variant", f.key, ctx.subject) * total
+            for (v in f.variants) {
+                if (at < v.weight) return decide(v.key, true)
+                at -= v.weight
+            }
+            return def
+        }
+        for (r in f.rules) {
+            if (r.conditions.all { matches(it, ctx) }) {
+                return if (r.variant != null) decide(r.variant, false) else split(r.rolloutPct ?: 100.0)
+            }
+        }
+        if (!f.audience.isNullOrEmpty() && f.audience !in ctx.segments) return def
+        return split(f.rolloutPct ?: 100.0)
     }
 
     /** 'interest.*' style glob: '*' matches any run of characters. */
@@ -383,8 +525,16 @@ object Flags {
         Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) }).matches(s)
 }
 
-internal fun parseFlags(body: String): Map<String, Flag> =
-    ((parseJson(body) as? Map<*, *>)?.get("flags") as? List<*>).orEmpty().mapNotNull { x ->
+internal fun parseFlags(body: String): Map<String, Flag> = parseFlagDoc(body).second
+
+/** The flag document: (environment, flags by key). */
+internal fun parseFlagDoc(body: String): Pair<String?, Map<String, Flag>> {
+    val doc = parseJson(body) as? Map<*, *>
+    return doc?.get("environment") as? String to parseFlagList(doc?.get("flags"))
+}
+
+internal fun parseFlagList(raw: Any?): Map<String, Flag> =
+    (raw as? List<*>).orEmpty().mapNotNull { x ->
         val m = x as? Map<*, *> ?: return@mapNotNull null
         Flag(
             key = m["key"] as? String ?: return@mapNotNull null,
@@ -392,10 +542,30 @@ internal fun parseFlags(body: String): Map<String, Flag> =
             defaultVariant = m["default_variant"] as? String ?: "control",
             variants = (m["variants"] as? List<*>).orEmpty().mapNotNull { v ->
                 val vm = v as? Map<*, *> ?: return@mapNotNull null
-                Variant(vm["key"] as? String ?: return@mapNotNull null, (vm["weight"] as? Double) ?: 0.0)
+                Variant(
+                    vm["key"] as? String ?: return@mapNotNull null,
+                    (vm["weight"] as? Double) ?: 0.0,
+                    vm["value"],
+                )
             },
             audience = m["audience"] as? String,
             rolloutPct = m["rollout_pct"] as? Double,
+            type = m["type"] as? String ?: "string",
+            rules = (m["rules"] as? List<*>).orEmpty().mapNotNull { r ->
+                val rm = r as? Map<*, *> ?: return@mapNotNull null
+                Rule(
+                    conditions = (rm["conditions"] as? List<*>).orEmpty().mapNotNull { c ->
+                        val cm = c as? Map<*, *> ?: return@mapNotNull null
+                        Condition(cm["attr"] as? String ?: "", cm["op"] as? String ?: "", cm["value"])
+                    },
+                    variant = rm["variant"] as? String,
+                    rolloutPct = rm["rollout_pct"] as? Double,
+                    id = rm["id"] as? String,
+                )
+            },
+            environments = (m["environments"] as? List<*>).orEmpty().filterIsInstance<String>(),
+            startAt = m["start_at"] as? String,
+            endAt = m["end_at"] as? String,
         )
     }.associateBy { it.key }
 

@@ -110,6 +110,54 @@ class PersonalizationTest {
         assertFalse(Flags.globMatch("a.b*", "axbc"))
     }
 
+    // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
+    @Test fun sharedFlagsV2Vectors() {
+        val root = parseJson(File("../flags-v2-vectors.json").readText()) as Map<*, *>
+        for (b in (root["bucket"] as List<*>).map { it as Map<*, *> }) {
+            val got = Flags.bucket(b["salt"] as String, b["flag"] as String, b["subject"] as String)
+            assertEquals(b["value"], "%.12f".format(java.util.Locale.ROOT, got))
+        }
+        val flags = parseFlagList(root["flags"])
+        val cases = (root["cases"] as List<*>).map { it as Map<*, *> }
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            val x = c["ctx"] as Map<*, *>
+            val ctx = FlagContext(
+                subject = x["subject"] as? String ?: "",
+                personalization = x["personalization"] == true,
+                segments = (x["segments"] as? List<*>).orEmpty().filterIsInstance<String>(),
+                traits = (x["traits"] as? Map<*, *>).orEmpty().entries.associate { it.key as String to it.value },
+                environment = x["environment"] as? String,
+                now = (x["now"] as? Double)?.toLong(),
+            )
+            val want = c["expect"] as Map<*, *>
+            assertEquals(
+                FlagDecision(want["variant"] as String, want["value"], want["exposure"] == true),
+                Flags.evaluate(flags.getValue(c["flag"] as String), ctx),
+                c["name"] as String,
+            )
+        }
+    }
+
+    @Test fun ruleVariantsAndTypedValues() {
+        val r = ReadEdge().apply {
+            routes["/v1/flags"] = """{"environment":"prod","flags":[{"key":"limit","enabled":true,""" +
+                """"default_variant":"low","type":"number","rollout_pct":0,"variants":[""" +
+                """{"key":"low","weight":1,"value":10},{"key":"high","weight":1,"value":20}],""" +
+                """"rules":[{"conditions":[{"attr":"trait.plan","op":"eq","value":"pro"}],""" +
+                """"variant":"high"}]}]}"""
+        }
+        val c = make(r, Edge())
+        c.setConsent(Consent.GRANTED)
+        c.setPersonalization(true)
+        val pro = mapOf("plan" to "pro")
+        assertEquals("high", c.variant("limit", traits = pro))
+        assertEquals(20.0, c.value("limit", 0.0, traits = pro))
+        assertEquals(10.0, c.value("limit", 0.0))
+        assertEquals("x", c.value("limit", "x"))
+        assertEquals(5.0, c.value("missing", 5.0))
+    }
+
     @Test fun screensDeepLinksPushAndWireShape() {
         val e = Edge()
         val c = make(ReadEdge(), e)
