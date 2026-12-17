@@ -7,14 +7,39 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Instant
-import java.util.UUID
+import java.security.SecureRandom
 
 enum class Consent { GRANTED, DENIED, UNKNOWN }
+
+const val SDK_VERSION = "0.2.0"
 
 /** POSTs a JSON body to url and returns the HTTP status; throws when offline. */
 fun interface Transport { fun post(url: String, body: String): Int }
 
+/** Reads a response (flags, features, recommendations): GET when body is null, else POST. */
+fun interface Reader { fun send(url: String, body: String?): Pair<Int, String> }
+
 private val http by lazy { HttpClient.newHttpClient() }
+
+val defaultReader = Reader { url, body ->
+    val b = HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
+    val req = if (body == null) b.GET().build() else b.POST(HttpRequest.BodyPublishers.ofString(body)).build()
+    val res = http.send(req, HttpResponse.BodyHandlers.ofString())
+    res.statusCode() to res.body()
+}
+
+class BivrothaException(val status: Int) : Exception("bivrotha: status $status")
+
+data class Variant(val key: String, val weight: Double)
+data class Flag(
+    val key: String,
+    val enabled: Boolean,
+    val defaultVariant: String,
+    val variants: List<Variant>,
+    val audience: String? = null,
+    val rolloutPct: Double? = null,
+)
+data class RecItem(val id: String, val score: Double)
 
 val defaultTransport = Transport { url, body ->
     http.send(
@@ -37,16 +62,26 @@ class Bivrotha(
     private val batchSize: Int = 20,
     private val maxQueue: Int = 500,
     private val transport: Transport = defaultTransport,
+    private val reader: Reader = defaultReader,
 ) {
     private val endpoint = endpoint.trimEnd('/')
     private val queueFile get() = File(dir, "bvr_q.jsonl")
     private val idFile get() = File(dir, "bvr_aid")
+    private val pzFile get() = File(dir, "bvr_pz")
     private var status = Consent.UNKNOWN
+    private var personalizationOn = false
     private val mem = ArrayList<String>()
-    private var anon = UUID.randomUUID().toString()
+    private var anon = uuidv7()
     private var accountId: String? = null
+    private var screenName: String? = null
+    private var flagDoc: Map<String, Flag>? = null
+    private val exposed = HashSet<String>()
 
     val consent: Consent @Synchronized get() = status
+    val personalization: Boolean @Synchronized get() = personalizationOn
+
+    /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
+    val subjectId: String @Synchronized get() = accountId ?: anon
 
     @Synchronized
     fun setConsent(s: Consent) {
@@ -55,18 +90,45 @@ class Bivrotha(
         if (s == Consent.GRANTED && was != Consent.GRANTED) {
             dir.mkdirs()
             if (idFile.exists()) anon = idFile.readText() else idFile.writeText(anon)
+            if (pzFile.exists()) personalizationOn = true
             save(load() + mem)
             mem.clear()
             flush()
         } else if (s != Consent.GRANTED && was == Consent.GRANTED) {
             mem.clear()
+            personalizationOn = false
+            flagDoc = null
             queueFile.delete()
             idFile.delete()
+            pzFile.delete()
             // revoke notice carries no profile data and is never stored
             runCatching { post(listOf(make("consent.revoke", emptyMap()))) }
         }
         if (s == Consent.DENIED) mem.clear()
     }
+
+    /** Grants or withdraws the personalization purpose (flags, features, recommendations). */
+    @Synchronized
+    fun setPersonalization(on: Boolean) {
+        personalizationOn = on
+        if (!on) flagDoc = null
+        if (status != Consent.GRANTED) return
+        if (on) { dir.mkdirs(); pzFile.writeText("1") } else pzFile.delete()
+    }
+
+    /** Records a screen view (attributes.screen, plus the previous screen as attributes.from). */
+    @Synchronized
+    fun screen(name: String, attrs: Map<String, Any?> = emptyMap()) {
+        val from = screenName
+        screenName = name
+        track("screen_view", attrs + mapOf("screen" to name) + (if (from != null) mapOf("from" to from) else emptyMap()))
+    }
+
+    /** Records the FCM registration token so journeys can reach this install; sent only after consent. */
+    fun setPushToken(token: String, provider: String = "fcm") = track("\$push_token", mapOf("provider" to provider, "token" to token))
+
+    /** Tracks `deep_link_opened` with utm_* attribution (pass intent.data); the rest of the query is never sent. */
+    fun openUrl(url: String) = track("deep_link_opened", attribution(url))
 
     @Synchronized
     fun track(name: String, attrs: Map<String, Any?> = emptyMap()) {
@@ -87,7 +149,7 @@ class Bivrotha(
 
     @Synchronized
     fun reset() {
-        accountId = null; anon = UUID.randomUUID().toString(); mem.clear(); queueFile.delete()
+        accountId = null; anon = uuidv7(); mem.clear(); queueFile.delete(); flagDoc = null; exposed.clear()
         if (status == Consent.GRANTED) idFile.writeText(anon)
     }
 
@@ -106,8 +168,61 @@ class Bivrotha(
         }
     }
 
+    private fun canPersonalize() = status == Consent.GRANTED && personalizationOn
+
+    private val k get() = URLEncoder.encode(propertyKey, "UTF-8")
+
+    /** Variant for [key], evaluated locally; fails closed to [fallback] without personalization consent. */
+    @Synchronized
+    fun variant(key: String, segments: List<String> = emptyList(), fallback: String = "control"): String {
+        if (!canPersonalize()) return fallback
+        val doc = flagDoc ?: try {
+            val (code, body) = reader.send("$endpoint/v1/flags?k=$k", null)
+            if (code !in 200..299) return fallback
+            parseFlags(body).also { flagDoc = it }
+        } catch (_: Exception) {
+            return fallback // a flag read must never crash the app
+        }
+        val flag = doc[key] ?: return fallback
+        val (v, exposure) = Flags.evaluate(flag, subjectId, segments)
+        if (exposure && exposed.add(key)) track("\$exposure", mapOf("flag" to key, "variant" to v))
+        return v
+    }
+
+    /** Re-reads the flag document on the next [variant] call. */
+    @Synchronized
+    fun refreshFlags() { flagDoc = null }
+
+    /** Profile features matching any glob (e.g. "interest.*"); empty without personalization consent. */
+    fun features(patterns: List<String>): Map<String, Double> {
+        val sid = synchronized(this) { if (!canPersonalize()) return emptyMap(); subjectId }
+        val path = URLEncoder.encode(sid, "UTF-8").replace("+", "%20")
+        val (code, body) = reader.send("$endpoint/v1/profiles/$path/features?k=$k&purpose=personalization", null)
+        if (code !in 200..299) throw BivrothaException(code)
+        val out = LinkedHashMap<String, Double>()
+        for (f in ((parseJson(body) as? Map<*, *>)?.get("features") as? List<*>).orEmpty()) {
+            val m = f as? Map<*, *> ?: continue
+            val key = m["key"] as? String ?: continue
+            // protojson omits zero-valued doubles
+            if (patterns.any { Flags.globMatch(it, key) }) out[key] = (m["value"] as? Double) ?: 0.0
+        }
+        return out
+    }
+
+    /** Ranks candidate item ids for this user; empty without personalization consent. */
+    fun recommend(candidateIds: List<String>, limit: Int = 6): List<RecItem> {
+        val sid = synchronized(this) { if (!canPersonalize()) return emptyList(); subjectId }
+        val req = """{"subjectId":${js(sid)},"purpose":"PURPOSE_RECOMMENDATIONS",""" +
+            """"candidateIds":[${candidateIds.joinToString(",") { js(it) }}],"limit":$limit}"""
+        val (code, body) = reader.send("$endpoint/v1/recommend?k=$k", req)
+        if (code !in 200..299) throw BivrothaException(code)
+        return ((parseJson(body) as? Map<*, *>)?.get("items") as? List<*>).orEmpty().mapNotNull {
+            val m = it as? Map<*, *> ?: return@mapNotNull null
+            RecItem(m["itemId"] as? String ?: return@mapNotNull null, (m["score"] as? Double) ?: 0.0)
+        }
+    }
+
     private fun post(events: List<String>): Int {
-        val k = URLEncoder.encode(propertyKey, "UTF-8")
         return transport.post("$endpoint/v1/batch?k=$k", """{"events":[${events.joinToString(",")}]}""")
     }
 
@@ -122,11 +237,132 @@ class Bivrotha(
 
     private fun make(name: String, attrs: Map<String, Any?>): String {
         val acct = accountId?.let { ""","accountId":${js(it)}""" } ?: ""
-        return """{"eventId":${js(UUID.randomUUID().toString())},"eventName":${js(name)},"schemaVersion":1,""" +
+        return """{"eventId":${js(uuidv7())},"eventName":${js(name)},"schemaVersion":1,""" +
             """"occurredAt":${js(Instant.now().toString())},"subject":{"propertyIdScoped":${js(anon)}$acct},""" +
-            """"context":{"locale":${js(java.util.Locale.getDefault().toLanguageTag())}},""" +
-            """"attributes":${obj(attrs)},"provenance":{"sdk":"bivrotha-kotlin","sdkVersion":"0.1.0"}}"""
+            // the edge rejects events without a purpose; events only leave after analytics consent
+            """"purposes":["PURPOSE_ANALYTICS"],""" +
+            // context is a closed proto message on the edge: unknown keys reject the whole event
+            """"context":{"locale":${js(java.util.Locale.getDefault().toLanguageTag())},""" +
+            """"timezone":${js(java.util.TimeZone.getDefault().id)}},""" +
+            """"attributes":${obj(attrs)},"provenance":{"sdk":"bivrotha-kotlin","sdkVersion":"$SDK_VERSION"}}"""
     }
+}
+
+private val rng = SecureRandom()
+
+/** UUIDv7: the edge rejects any other event id version. */
+fun uuidv7(now: Long = System.currentTimeMillis()): String {
+    val b = ByteArray(16).also { rng.nextBytes(it) }
+    var t = now
+    for (i in 5 downTo 0) { b[i] = (t and 0xff).toByte(); t = t shr 8 }
+    b[6] = ((b[6].toInt() and 0x0f) or 0x70).toByte()
+    b[8] = ((b[8].toInt() and 0x3f) or 0x80).toByte()
+    val h = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    return "${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}"
+}
+
+private val CAMPAIGN = setOf("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content")
+
+/** utm_* attribution plus scheme://host/path from a deep link; everything else in the query is dropped. */
+fun attribution(url: String): Map<String, Any?> {
+    val m = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*://[^?#]*)(?:\?([^#]*))?""").find(url.trim()) ?: return emptyMap()
+    val out = linkedMapOf<String, Any?>("link" to m.groupValues[1])
+    for (pair in m.groupValues[2].split("&")) {
+        val i = pair.indexOf('=')
+        if (i <= 0) continue
+        val (k, v) = try {
+            java.net.URLDecoder.decode(pair.substring(0, i), "UTF-8").lowercase() to
+                java.net.URLDecoder.decode(pair.substring(i + 1), "UTF-8")
+        } catch (_: IllegalArgumentException) { continue } // malformed escape: skip the pair
+        if (k in CAMPAIGN && v.isNotEmpty()) out[k] = v
+    }
+    return out
+}
+
+/** Local flag evaluation; mirrors engine/crates/experiment and the browser SDK bit for bit. */
+object Flags {
+    /** FNV-1a 64 over salt, flag and subject, each followed by 0xff; top 53 bits as [0, 1). */
+    fun bucket(salt: String, flag: String, subject: String): Double {
+        var h = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
+        for (p in listOf(salt, flag, subject)) {
+            for (b in p.toByteArray(Charsets.UTF_8) + 0xff.toByte()) {
+                h = (h xor (b.toLong() and 0xff)) * 0x100000001b3L
+            }
+        }
+        return (h ushr 11).toDouble() / (1L shl 53).toDouble()
+    }
+
+    fun evaluate(f: Flag, subject: String, segments: List<String> = emptyList()): Pair<String, Boolean> {
+        val def = f.defaultVariant to false
+        val total = f.variants.sumOf { it.weight }
+        if (!f.enabled || total == 0.0 || subject.isEmpty()) return def
+        if (!f.audience.isNullOrEmpty() && f.audience !in segments) return def
+        val pct = (f.rolloutPct ?: 100.0).coerceIn(0.0, 100.0)
+        if (bucket("rollout", f.key, subject) * 100 >= pct) return def
+        var at = bucket("variant", f.key, subject) * total
+        for (v in f.variants) {
+            if (at < v.weight) return v.key to true
+            at -= v.weight
+        }
+        return def
+    }
+
+    /** 'interest.*' style glob: '*' matches any run of characters. */
+    fun globMatch(pattern: String, s: String): Boolean =
+        Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) }).matches(s)
+}
+
+internal fun parseFlags(body: String): Map<String, Flag> =
+    ((parseJson(body) as? Map<*, *>)?.get("flags") as? List<*>).orEmpty().mapNotNull { x ->
+        val m = x as? Map<*, *> ?: return@mapNotNull null
+        Flag(
+            key = m["key"] as? String ?: return@mapNotNull null,
+            enabled = m["enabled"] == true,
+            defaultVariant = m["default_variant"] as? String ?: "control",
+            variants = (m["variants"] as? List<*>).orEmpty().mapNotNull { v ->
+                val vm = v as? Map<*, *> ?: return@mapNotNull null
+                Variant(vm["key"] as? String ?: return@mapNotNull null, (vm["weight"] as? Double) ?: 0.0)
+            },
+            audience = m["audience"] as? String,
+            rolloutPct = m["rollout_pct"] as? Double,
+        )
+    }.associateBy { it.key }
+
+/** Minimal JSON reader (the JDK has none): objects, arrays, strings, numbers as Double, booleans, null. */
+internal fun parseJson(src: String): Any? {
+    var i = 0
+    fun ws() { while (i < src.length && src[i].isWhitespace()) i++ }
+    fun str(): String {
+        val sb = StringBuilder(); i++
+        while (src[i] != '"') {
+            if (src[i] == '\\') {
+                i++
+                when (val ch = src[i]) {
+                    'n' -> sb.append('\n'); 't' -> sb.append('\t'); 'r' -> sb.append('\r')
+                    'b' -> sb.append('\b'); 'f' -> sb.append('\u000c')
+                    'u' -> { sb.append(src.substring(i + 1, i + 5).toInt(16).toChar()); i += 4 }
+                    else -> sb.append(ch)
+                }
+            } else sb.append(src[i])
+            i++
+        }
+        i++; return sb.toString()
+    }
+    fun value(): Any? {
+        ws()
+        return when (src[i]) {
+            '{' -> { i++; val m = LinkedHashMap<String, Any?>(); ws()
+                if (src[i] == '}') i++ else while (true) { ws(); val k = str(); ws(); i++; m[k] = value(); ws(); if (src[i++] == '}') break }
+                m }
+            '[' -> { i++; val l = ArrayList<Any?>(); ws()
+                if (src[i] == ']') i++ else while (true) { l.add(value()); ws(); if (src[i++] == ']') break }
+                l }
+            '"' -> str()
+            else -> { val j = i; while (i < src.length && src[i] !in ",}] \n\r\t") i++
+                when (val t = src.substring(j, i)) { "true" -> true; "false" -> false; "null" -> null; else -> t.toDouble() } }
+        }
+    }
+    return value()
 }
 
 private fun obj(m: Map<String, Any?>) = m.entries.joinToString(",", "{", "}") { "${js(it.key)}:${value(it.value)}" }

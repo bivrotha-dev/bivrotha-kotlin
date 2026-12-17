@@ -1,13 +1,50 @@
 # Bivrotha Kotlin SDK
 
-Zero runtime dependencies (JDK only). Tests run under Gradle with JDK 17 and include the shared
-`mobile-conformance.json` cases.
+Consent-first event collection for Android and the JVM. Zero runtime dependencies (JDK
+`java.net.http` only, Android API 26+ via desugaring or a custom `Transport`/`Reader`), an offline
+file queue, screen and deep-link events, push-token capture, feature flags, profile features and
+recommendations.
 
-```sh
-make test-kotlin                      # from the repo root
-# or directly:
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17   # brew's openjdk@17 is keg-only, so it is not on PATH
-cd sdk/kotlin && gradle test
+## Install
+
+```kotlin
+// build.gradle.kts
+implementation("com.bivrotha:bivrotha-kotlin:0.2.0") // package net.bivrotha
 ```
 
-CI runs the same thing in the `kotlin` job (`actions/setup-java` 17 + `gradle test`).
+## Quick start
+
+```kotlin
+import net.bivrotha.*
+
+val bvr = Bivrotha("pk_live_...", File(context.filesDir, "bivrotha"))
+
+bvr.setConsent(Consent.GRANTED)       // from your consent screen / UMP result; DENIED drops and purges
+bvr.setPersonalization(true)          // flags, features, recommendations
+
+bvr.track("listing_viewed", mapOf("listingId" to "l_1"))
+bvr.screen("Cart")
+bvr.identify("acct_123")
+intent.data?.let { bvr.openUrl(it.toString()) } // utm_* attribution only
+bvr.setPushToken(fcmToken)
+
+val v = bvr.variant("checkout_v2", fallback = "control")
+val interests = bvr.features(listOf("interest.*"))
+val ranked = bvr.recommend(listOf("l_1", "l_2"), limit = 2)
+```
+
+Calls do blocking I/O: run them off the main thread (`Dispatchers.IO`). Call `flush()` from
+`onStop`. Behaviour (consent states, at-least-once batches, UUIDv7 ids, fail-closed personalization)
+matches every other mobile SDK.
+
+## Develop
+
+```sh
+cd sdk/kotlin && gradle test   # JDK 17; includes the shared mobile-conformance.json cases
+```
+
+## Compatibility and support
+
+- Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every mobile SDK passes the same conformance suite (`mobile-conformance.json`: consent gating, batching, retries, UUIDv7 ids, purposes); every server SDK passes `conformance.json`.
+- Versioning: semver. Before 1.0 a minor release may change the API and says so in `CHANGELOG.md`; see the [stability promise](STABILITY.md).
+- This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues here; changes land upstream and sync automatically.

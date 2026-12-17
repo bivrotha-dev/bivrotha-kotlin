@@ -12,8 +12,10 @@ class Edge : Transport {
     val urls = ArrayList<String>()
     var status = 200
     var offline = false
+    var onlyAccepted = false
     override fun post(url: String, body: String): Int {
         if (offline) throw java.io.IOException("offline")
+        if (status !in 200..299 && onlyAccepted) return status // conformance records accepted batches only
         urls.add(url); bodies.add(body); return status
     }
 }
@@ -78,14 +80,18 @@ class BivrothaTest {
     @Test fun sharedConformance() {
         val root = parseJson(File("../react-native/mobile-conformance.json").readText()) as Map<*, *>
         val cases = root["cases"] as List<*>
+        val inv = root["invariants"] as Map<*, *>
         assertTrue(cases.isNotEmpty())
+        for (v in (root["bucket"] as List<*>).map { it as Map<*, *> }) {
+            assertEquals(v["value"], "%.12f".format(java.util.Locale.ROOT, Flags.bucket(v["salt"] as String, v["flag"] as String, v["subject"] as String)))
+        }
         for (c in cases.map { it as Map<*, *> }) {
             val name = c["name"] as String
-            val e = Edge(); val d = tmp()
+            val e = Edge().apply { onlyAccepted = true }; val d = tmp()
             val mk = { Bivrotha("pk", d, "https://e", transport = e) }
             var client = mk()
             for (st in (c["steps"] as List<*>).map { it as Map<*, *> }) when (st["do"]) {
-                "track" -> client.track(st["name"] as String)
+                "track" -> repeat(((st["times"] as Double?) ?: 1.0).toInt()) { client.track(st["name"] as String) }
                 "flush" -> client.flush()
                 "consent" -> client.setConsent(Consent.valueOf((st["state"] as String).uppercase()))
                 "net" -> { e.offline = st["state"] == "offline"; e.status = if (st["state"] == "503") 503 else 200 }
@@ -94,37 +100,20 @@ class BivrothaTest {
             }
             val want = c["expect"] as Map<*, *>
             val sent = e.bodies.map { b -> Regex(""""eventName":"([^"]*)"""").findAll(b).map { it.groupValues[1] }.toList() }
-            assertEquals(want["sent"], sent, name)
+            want["sent"]?.let { assertEquals(it, sent, name) }
+            (want["sentCounts"] as List<*>?)?.let { w -> assertEquals(w.map { (it as Double).toInt() }, sent.map { it.size }, name) }
+            val idRe = Regex(inv["eventId"] as String)
+            for (b in e.bodies) {
+                val evs = (parseJson(b) as Map<*, *>)["events"] as List<*>
+                for (ev in evs.map { it as Map<*, *> }) {
+                    assertTrue(idRe.matches(ev["eventId"] as String), name)
+                    assertTrue(inv["purpose"] in (ev["purposes"] as List<*>), name)
+                    assertEquals(inv["schemaVersion"], ev["schemaVersion"], name)
+                }
+            }
             (want["path"] as String?)?.let { assertEquals("https://e$it", e.urls.first(), name) }
             if (want["storageEmpty"] == true) assertFalse(d.exists(), name)
             if (want["queueEmpty"] == true) assertTrue(File(d, "bvr_q.jsonl").let { !it.exists() || it.readText().isBlank() }, name)
         }
     }
-}
-
-private fun parseJson(src: String): Any? {
-    var i = 0
-    fun ws() { while (src[i].isWhitespace()) i++ }
-    fun str(): String {
-        val sb = StringBuilder(); i++
-        while (src[i] != '"') {
-            if (src[i] == '\\') { i++; when (val ch = src[i]) { 'n' -> sb.append('\n'); 'u' -> { sb.append(src.substring(i + 1, i + 5).toInt(16).toChar()); i += 4 }; else -> sb.append(ch) } } else sb.append(src[i])
-            i++
-        }
-        i++; return sb.toString()
-    }
-    fun value(): Any? {
-        ws()
-        return when (src[i]) {
-            '{' -> { i++; val m = LinkedHashMap<String, Any?>(); ws()
-                if (src[i] == '}') i++ else while (true) { ws(); val k = str(); ws(); i++; m[k] = value(); ws(); if (src[i++] == '}') break }
-                m }
-            '[' -> { i++; val l = ArrayList<Any?>(); ws()
-                if (src[i] == ']') i++ else while (true) { l.add(value()); ws(); if (src[i++] == ']') break }
-                l }
-            '"' -> str()
-            else -> { val j = i; while (src[i] !in ",}] \n\r\t") i++; when (val t = src.substring(j, i)) { "true" -> true; "false" -> false; "null" -> null; else -> t.toDouble() } }
-        }
-    }
-    return value()
 }
