@@ -33,7 +33,7 @@ val defaultTransport = Transport { url, body ->
 class Bivrotha(
     private val propertyKey: String,
     private val dir: File,
-    endpoint: String = "https://edge.bivrotha.net",
+    endpoint: String = "https://edge.bivrotha.com",
     private val batchSize: Int = 20,
     private val maxQueue: Int = 500,
     private val transport: Transport = defaultTransport,
