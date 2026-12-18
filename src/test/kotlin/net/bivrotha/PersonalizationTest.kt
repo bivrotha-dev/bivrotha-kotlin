@@ -184,4 +184,28 @@ class PersonalizationTest {
         val id = uuidv7(0x0123456789abL)
         assertTrue(Regex("^01234567-89ab-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").matches(id), id)
     }
+
+    @Test fun accountCapProfileAndPreferences() {
+        val r = ReadEdge().apply {
+            routes["/v1/sdk-config"] = """{"maxAccountsPerDevice":2}"""
+            routes["/a3"] = """{"known":true}"""
+        }
+        val e = Edge()
+        val calls = ArrayList<Triple<String, String, String?>>()
+        val req = Requester { m, u, b -> calls.add(Triple(m, u, b)); 200 to """{"values":{"tone":"short"}}""" }
+        val c = Bivrotha("pk", tmp(), "https://e", batchSize = 1, transport = e, reader = r, requester = req)
+        c.setConsent(Consent.GRANTED)
+        c.refreshConfig()
+        c.identify("a1"); c.identify("a2"); c.reset()
+        val anon = c.subjectId
+        c.identify("a3") // third account on a cap of 2: fresh anonymous id
+        assertFalse(e.bodies.last().contains(anon))
+        assertEquals(null, c.profile())
+        c.setPersonalization(true)
+        assertEquals(true, c.profile(explain = true)?.get("known"))
+        assertTrue(r.calls.last().first.contains("explain=1"))
+        assertTrue(c.setPreferences(mapOf("tone" to "short"))!!.containsKey("values"))
+        assertEquals("PUT", calls.last().first)
+        assertTrue(calls.last().second.endsWith("/v1/profiles/a3/preferences?k=pk"))
+    }
 }

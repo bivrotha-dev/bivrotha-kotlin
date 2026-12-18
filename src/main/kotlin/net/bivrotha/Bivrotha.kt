@@ -28,6 +28,18 @@ val defaultReader = Reader { url, body ->
     res.statusCode() to res.body()
 }
 
+/** Any-method request (preferences PUT/DELETE): status and body. */
+fun interface Requester { fun request(method: String, url: String, body: String?): Pair<Int, String> }
+
+val defaultRequester = Requester { method, url, body ->
+    val pub = if (body == null) HttpRequest.BodyPublishers.noBody()
+        else HttpRequest.BodyPublishers.ofString(body)
+    val req = HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
+        .method(method, pub).build()
+    val res = http.send(req, HttpResponse.BodyHandlers.ofString())
+    res.statusCode() to res.body()
+}
+
 class BivrothaException(val status: Int) : Exception("bivrotha: status $status")
 
 /** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
@@ -159,11 +171,20 @@ class Bivrotha(
     private val maxQueue: Int = 500,
     private val transport: Transport = defaultTransport,
     private val reader: Reader = defaultReader,
+    /**
+     * Shared-device protection (ID-4): at most this many accounts are linked to one anonymous id;
+     * an account beyond the cap gets a fresh anonymous id first. 0 = no cap. A remote
+     * `maxAccountsPerDevice` from [refreshConfig] wins.
+     */
+    val maxAccountsPerDevice: Int = 3,
+    private val requester: Requester = defaultRequester,
 ) {
     private val endpoint = endpoint.trimEnd('/')
     private val queueFile get() = File(dir, "bvr_q.jsonl")
     private val idFile get() = File(dir, "bvr_aid")
     private val pzFile get() = File(dir, "bvr_pz")
+    private val accFile get() = File(dir, "bvr_acc")
+    private var remoteCap: Int? = null
     private var status = Consent.UNKNOWN
     private var personalizationOn = false
     private val mem = ArrayList<String>()
@@ -200,6 +221,7 @@ class Bivrotha(
             queueFile.delete()
             idFile.delete()
             pzFile.delete()
+            accFile.delete()
             // revoke notice carries no profile data and is never stored
             runCatching { post(listOf(make("consent.revoke", emptyMap()))) }
         }
@@ -245,7 +267,25 @@ class Bivrotha(
     }
 
     @Synchronized
-    fun identify(id: String) { accountId = id; track("identify") }
+    fun identify(id: String) {
+        if (id != accountId) deviceAccount(id)
+        accountId = id
+        track("identify")
+    }
+
+    /** Accounts linked to this device (one per line); past the cap: a fresh anonymous id (ID-4). */
+    private fun deviceAccount(id: String) {
+        val granted = status == Consent.GRANTED
+        var list = if (granted && accFile.exists()) accFile.readLines().filter { it.isNotBlank() } else emptyList()
+        if (id in list) return
+        val cap = remoteCap ?: maxAccountsPerDevice
+        if (cap > 0 && list.size >= cap) {
+            anon = uuidv7(); flagDoc = null; exposed.clear()
+            if (granted) idFile.writeText(anon)
+            list = list.takeLast(cap - 1) // forget the oldest so the list stays at the cap
+        }
+        if (granted) { dir.mkdirs(); accFile.writeText((list + id).joinToString("\n")) }
+    }
 
     /** Links a previous id (for example a pre-login anonymous id) to the current subject. */
     fun alias(previousId: String) = track("alias", mapOf("previousId" to previousId))
@@ -275,6 +315,7 @@ class Bivrotha(
         @Suppress("UNCHECKED_CAST")
         val cfg = parseJson(body) as? Map<String, Any?> ?: emptyMap()
         killed = cfg["enabled"] == false
+        remoteCap = (cfg["maxAccountsPerDevice"] as? Number)?.toInt()
         if (killed) { mem.clear(); queueFile.delete() }
         return cfg
     }
@@ -398,6 +439,43 @@ class Bivrotha(
     fun recommend(candidateIds: List<String>, limit: Int = 6): List<RecItem> {
         if (synchronized(this) { !canPersonalize() }) return emptyList()
         return recommend(RecommendRequest(candidateIds = candidateIds, limit = limit)).items
+    }
+
+    private fun subjectPath() = URLEncoder.encode(subjectId, "UTF-8").replace("+", "%20")
+
+    /**
+     * The user's profile document (GET /v1/profiles/{subject}): only granted purposes, never
+     * identifiers. Null without personalization consent.
+     */
+    fun profile(include: List<String> = emptyList(), keys: List<String> = emptyList(), explain: Boolean = false): Map<*, *>? {
+        val path = synchronized(this) { if (!canPersonalize()) return null; subjectPath() }
+        val enc = { v: String -> URLEncoder.encode(v, "UTF-8") }
+        var q = "k=$k&purpose=personalization"
+        if (include.isNotEmpty()) q += "&include=" + enc(include.joinToString(","))
+        if (keys.isNotEmpty()) q += "&keys=" + enc(keys.joinToString(","))
+        if (explain) q += "&explain=1"
+        val (code, body) = reader.send("$endpoint/v1/profiles/$path?$q", null)
+        if (code !in 200..299) throw BivrothaException(code)
+        return parseJson(body) as? Map<*, *>
+    }
+
+    /**
+     * The user's stated preferences. Only analytics consent (a stable id) is needed: a person can
+     * always see what they told us. Null before consent.
+     */
+    fun preferences(): Map<*, *>? = prefs("GET", null)
+
+    /** Sets preferences; a null value clears one key. */
+    fun setPreferences(values: Map<String, Any?>): Map<*, *>? = prefs("PUT", deepJson(mapOf("values" to values)))
+
+    /** Clears every stated preference. */
+    fun clearPreferences(): Map<*, *>? = prefs("DELETE", null)
+
+    private fun prefs(method: String, body: String?): Map<*, *>? {
+        val path = synchronized(this) { if (status != Consent.GRANTED) return null; subjectPath() }
+        val (code, res) = requester.request(method, "$endpoint/v1/profiles/$path/preferences?k=$k", body)
+        if (code !in 200..299) throw BivrothaException(code)
+        return parseJson(res) as? Map<*, *>
     }
 
     private fun post(events: List<String>): Int {
