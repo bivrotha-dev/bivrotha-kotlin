@@ -14,4 +14,6 @@ object Routes {
     const val PROFILE = "/v1/profiles/{subject}"
     const val PROFILE_FEATURES = "/v1/profiles/{subject}/features"
     const val PROFILE_PREFERENCES = "/v1/profiles/{subject}/preferences"
+    const val PROFILE_CHANGES = "/v1/profiles/changes"
+    const val PROFILE_CHANGES_STREAM = "/v1/profiles/changes/stream"
 }
