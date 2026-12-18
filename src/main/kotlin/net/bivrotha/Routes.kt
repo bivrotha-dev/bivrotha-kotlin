@@ -17,4 +17,9 @@ object Routes {
     const val VISITOR_TOKENS = "/v1/visitor-tokens"
     const val PROFILE_CHANGES = "/v1/profiles/changes"
     const val PROFILE_CHANGES_STREAM = "/v1/profiles/changes/stream"
+    const val PREFERENCE_HISTORY = "/v1/profiles/{subject}/preferences/history"
+    const val ALIAS = "/v1/alias"
+    const val EVENT_FATE = "/v1/events/{id}"
+    const val GROUP = "/v1/groups/{group}"
+    const val MESSAGES = "/v1/profiles/{subject}/messages"
 }
