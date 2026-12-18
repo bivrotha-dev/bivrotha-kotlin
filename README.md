@@ -61,6 +61,14 @@ matches every other mobile SDK.
 cd sdk/kotlin && gradle test   # JDK 17; includes the shared mobile-conformance.json cases
 ```
 
+## Profile, preferences and shared devices
+
+| Call | Edge route | Notes |
+|---|---|---|
+| `profile(include, keys, explain)` | `GET /v1/profiles/{subject}` | null without personalization consent |
+| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; uses `requester` |
+| `maxAccountsPerDevice` (default 3) | | an account past the cap gets a fresh anonymous id; the remote config value wins |
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every mobile SDK passes the same conformance tests (`mobile-conformance.json`: consent gating, batching, retries, UUIDv7 ids, purposes); every server SDK passes `conformance.json`.
