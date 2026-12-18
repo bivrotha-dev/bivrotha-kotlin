@@ -492,6 +492,28 @@ class Bivrotha(
         return recommend(RecommendRequest(candidateIds = candidateIds, limit = limit)).items
     }
 
+    /**
+     * What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
+     * over at least 50 similar past users, never ids. [context] is the first request and session
+     * (referrer, utm, userAgent, landingUrl, localHour, events); [options] may hold subject,
+     * consent, scope, outcomes and explain. Nothing is attached for you: without subject and
+     * consent this is an anonymous, context-only query.
+     */
+    fun lookalike(context: Map<String, Any?>? = null, options: Map<String, Any?> = emptyMap()): Map<*, *> =
+        postJson(Routes.LOOKALIKE, options + ("context" to context))
+
+    /** Similarity to a seed (segment, audience, list, `best_customers`): score, percentile. */
+    fun lookalikeScore(seed: String, options: Map<String, Any?> = emptyMap()): Map<*, *> {
+        require(seed.isNotEmpty()) { "lookalikeScore: seed is required" }
+        return postJson(Routes.LOOKALIKE_SCORE, mapOf("seed" to seed) + options)
+    }
+
+    private fun postJson(route: String, fields: Map<String, Any?>): Map<*, *> {
+        val (code, body) = reader.send("$endpoint$route?k=$k", deepJson(fields.filterValues { it != null }))
+        if (code !in 200..299) throw BivrothaException(code)
+        return parseJson(body) as? Map<*, *> ?: emptyMap<String, Any?>()
+    }
+
     private fun subjectPath() = URLEncoder.encode(subjectId, "UTF-8").replace("+", "%20")
 
     /**

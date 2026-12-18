@@ -10,6 +10,8 @@ object Routes {
     const val FLAGS = "/v1/flags"
     const val FLAGS_STREAM = "/v1/flags/stream"
     const val RECOMMEND = "/v1/recommend"
+    const val LOOKALIKE = "/v1/lookalike"
+    const val LOOKALIKE_SCORE = "/v1/lookalike/score"
     const val SDK_CONFIG = "/v1/sdk-config"
     const val PROFILE = "/v1/profiles/{subject}"
     const val PROFILE_FEATURES = "/v1/profiles/{subject}/features"
