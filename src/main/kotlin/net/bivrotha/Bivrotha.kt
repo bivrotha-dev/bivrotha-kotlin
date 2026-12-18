@@ -310,7 +310,7 @@ class Bivrotha(
      */
     @Synchronized
     fun refreshConfig(): Map<String, Any?> {
-        val (code, body) = reader.send("$endpoint/v1/sdk-config?k=$k", null)
+        val (code, body) = reader.send("$endpoint${Routes.SDK_CONFIG}?k=$k", null)
         if (code !in 200..299) throw BivrothaException(code)
         @Suppress("UNCHECKED_CAST")
         val cfg = parseJson(body) as? Map<String, Any?> ?: emptyMap()
@@ -361,7 +361,7 @@ class Bivrotha(
         val miss = FlagDecision(fallback, fallback, false)
         if (!canPersonalize()) return miss
         val doc = flagDoc ?: try {
-            val (code, body) = reader.send("$endpoint/v1/flags?k=$k", null)
+            val (code, body) = reader.send("$endpoint${Routes.FLAGS}?k=$k", null)
             if (code !in 200..299) return miss
             val (env, flags) = parseFlagDoc(body)
             flagEnv = env
@@ -430,7 +430,7 @@ class Bivrotha(
             if (status != Consent.GRANTED) return Recommendations(null, null, "no_consent", emptyList())
             if (personalizationOn) subjectId else null
         }
-        val (code, body) = reader.send("$endpoint/v1/recommend?k=$k", deepJson(q.body(subject)))
+        val (code, body) = reader.send("$endpoint${Routes.RECOMMEND}?k=$k", deepJson(q.body(subject)))
         if (code !in 200..299) throw BivrothaException(code)
         return parseRecommendations(body)
     }
@@ -479,7 +479,7 @@ class Bivrotha(
     }
 
     private fun post(events: List<String>): Int {
-        return transport.post("$endpoint/v1/batch?k=$k", """{"events":[${events.joinToString(",")}]}""")
+        return transport.post("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""")
     }
 
     private fun load(): List<String> = if (queueFile.exists()) queueFile.readLines().filter { it.isNotBlank() } else emptyList()
