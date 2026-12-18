@@ -22,4 +22,10 @@ object Routes {
     const val EVENT_FATE = "/v1/events/{id}"
     const val GROUP = "/v1/groups/{group}"
     const val MESSAGES = "/v1/profiles/{subject}/messages"
+    const val TRAITS = "/v1/traits"
+    const val GROUP_EVENT = "/v1/group"
+    const val PROFILE_LOOKUP = "/v1/profiles/lookup"
+    const val BULK_IMPORT = "/v1/import"
+    const val SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
+    const val CONSENT = "/v1/consent/{subject}"
 }
