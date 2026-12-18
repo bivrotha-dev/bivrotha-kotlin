@@ -61,7 +61,7 @@ class PersonalizationTest {
         val c = make(r, Edge())
         c.setConsent(Consent.GRANTED); c.setPersonalization(true); c.identify("acct 1")
         assertEquals(mapOf("interest.shoes" to 0.7, "interest.bags" to 0.0), c.features(listOf("interest.*")))
-        assertEquals("https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization", r.calls.last().first)
+        assertEquals("https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=interest.*", r.calls.last().first)
         assertEquals(listOf(RecItem("b", 2.0), RecItem("a", 0.0)), c.recommend(listOf("a", "b"), limit = 2))
         val body = parseJson(r.calls.last().second!!) as Map<*, *>
         assertEquals("acct 1", body["subject"])

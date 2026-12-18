@@ -78,7 +78,7 @@ class BivrothaTest {
 
     // Shared with sdk/react-native and sdk/swift; the JDK has no JSON parser, so a tiny one reads the cases.
     @Test fun sharedConformance() {
-        val root = parseJson(File("../react-native/mobile-conformance.json").readText()) as Map<*, *>
+        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["mobile"] as Map<*, *>
         val cases = root["cases"] as List<*>
         val inv = root["invariants"] as Map<*, *>
         assertTrue(cases.isNotEmpty())

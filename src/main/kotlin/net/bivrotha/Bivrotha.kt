@@ -447,7 +447,8 @@ class Bivrotha(
         val sid = synchronized(this) { if (!canPersonalize()) return emptyMap(); subjectId }
         val path = URLEncoder.encode(sid, "UTF-8").replace("+", "%20")
         val (code, body) = reader.send(
-            "$endpoint/v1/profiles/$path/features?k=$k&purpose=personalization", null,
+            "$endpoint/v1/profiles/$path/features?k=$k&purpose=personalization" +
+                patterns.joinToString("") { "&keys=" + URLEncoder.encode(it, "UTF-8") }, null,
             visitorHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         val out = LinkedHashMap<String, Double>()
@@ -510,6 +511,29 @@ class Bivrotha(
 
     /** Clears every stated preference. */
     fun clearPreferences(): Map<*, *>? = prefs("DELETE", null)
+
+    /**
+     * Native in-app channel: unread journey messages, newest first. Sending already required the
+     * journey's consent purpose, so reading needs only consent (a stable id). Empty before consent.
+     */
+    fun messages(limit: Int? = null): List<Map<*, *>> {
+        val path = synchronized(this) { if (status != Consent.GRANTED) return emptyList(); subjectPath() }
+        val lim = if (limit != null) "&limit=$limit" else ""
+        val (code, body) = reader.send(
+            endpoint + Routes.MESSAGES.replace("{subject}", path) + "?k=$k$lim", null, visitorHeaders())
+        if (code !in 200..299) throw BivrothaException(code)
+        return ((parseJson(body) as? Map<*, *>)?.get("messages") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+    }
+
+    /** Marks messages read once shown or dismissed; returns how many changed. */
+    fun markRead(ids: List<String>): Int {
+        val path = synchronized(this) { if (status != Consent.GRANTED || ids.isEmpty()) return 0; subjectPath() }
+        val (code, res) = requester.request(
+            "POST", endpoint + Routes.MESSAGES.replace("{subject}", path) + "/read?k=$k",
+            deepJson(mapOf("ids" to ids.take(100))), visitorHeaders())
+        if (code !in 200..299) throw BivrothaException(code)
+        return ((parseJson(res) as? Map<*, *>)?.get("read") as? Number)?.toInt() ?: 0
+    }
 
     private fun prefs(method: String, body: String?): Map<*, *>? {
         val path = synchronized(this) { if (status != Consent.GRANTED) return null; subjectPath() }
