@@ -63,11 +63,11 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the shared mobile-conformance.
 
 ## Profile, preferences and shared devices
 
-| Call | Edge route | Notes |
-|---|---|---|
-| `profile(include, keys, explain)` | `GET /v1/profiles/{subject}` | null without personalization consent |
-| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; uses `requester` |
-| `maxAccountsPerDevice` (default 3) | | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| Call                                                            | Edge route                           | Notes                                                                           |
+| --------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------- |
+| `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`         | null without personalization consent                                            |
+| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; uses `requester`                                   |
+| `maxAccountsPerDevice` (default 3)                              |                                      | an account past the cap gets a fresh anonymous id; the remote config value wins |
 
 ## Compatibility and support
 
