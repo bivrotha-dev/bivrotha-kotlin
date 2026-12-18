@@ -16,28 +16,55 @@ const val SDK_VERSION = "0.2.0"
 /** POSTs a JSON body to url and returns the HTTP status; throws when offline. */
 fun interface Transport { fun post(url: String, body: String): Int }
 
-/** Reads a response (flags, features, recommendations): GET when body is null, else POST. */
-fun interface Reader { fun send(url: String, body: String?): Pair<Int, String> }
+/**
+ * Reads a response (flags, features, recommendations): GET when body is null, else POST. Override
+ * the headers overload to forward extra headers (the visitor token); the default drops them.
+ */
+fun interface Reader {
+    fun send(url: String, body: String?): Pair<Int, String>
+    fun send(url: String, body: String?, headers: Map<String, String>): Pair<Int, String> =
+        send(url, body)
+}
 
 private val http by lazy { HttpClient.newHttpClient() }
 
-val defaultReader = Reader { url, body ->
+private fun builder(url: String, headers: Map<String, String>): HttpRequest.Builder {
     val b = HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
-    val req = if (body == null) b.GET().build() else b.POST(HttpRequest.BodyPublishers.ofString(body)).build()
-    val res = http.send(req, HttpResponse.BodyHandlers.ofString())
-    res.statusCode() to res.body()
+    for ((k, v) in headers) b.header(k, v)
+    return b
+}
+
+val defaultReader = object : Reader {
+    override fun send(url: String, body: String?) = send(url, body, emptyMap())
+    override fun send(url: String, body: String?, headers: Map<String, String>): Pair<Int, String> {
+        val b = builder(url, headers)
+        val req = if (body == null) b.GET().build()
+            else b.POST(HttpRequest.BodyPublishers.ofString(body)).build()
+        val res = http.send(req, HttpResponse.BodyHandlers.ofString())
+        return res.statusCode() to res.body()
+    }
 }
 
 /** Any-method request (preferences PUT/DELETE): status and body. */
-fun interface Requester { fun request(method: String, url: String, body: String?): Pair<Int, String> }
+fun interface Requester {
+    fun request(method: String, url: String, body: String?): Pair<Int, String>
+    fun request(
+        method: String, url: String, body: String?, headers: Map<String, String>,
+    ): Pair<Int, String> = request(method, url, body)
+}
 
-val defaultRequester = Requester { method, url, body ->
-    val pub = if (body == null) HttpRequest.BodyPublishers.noBody()
-        else HttpRequest.BodyPublishers.ofString(body)
-    val req = HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
-        .method(method, pub).build()
-    val res = http.send(req, HttpResponse.BodyHandlers.ofString())
-    res.statusCode() to res.body()
+val defaultRequester = object : Requester {
+    override fun request(method: String, url: String, body: String?) =
+        request(method, url, body, emptyMap())
+    override fun request(
+        method: String, url: String, body: String?, headers: Map<String, String>,
+    ): Pair<Int, String> {
+        val pub = if (body == null) HttpRequest.BodyPublishers.noBody()
+            else HttpRequest.BodyPublishers.ofString(body)
+        val req = builder(url, headers).method(method, pub).build()
+        val res = http.send(req, HttpResponse.BodyHandlers.ofString())
+        return res.statusCode() to res.body()
+    }
 }
 
 class BivrothaException(val status: Int) : Exception("bivrotha: status $status")
@@ -190,6 +217,17 @@ class Bivrotha(
     private val mem = ArrayList<String>()
     private var anon = uuidv7()
     private var accountId: String? = null
+    @Volatile private var visitorToken: String? = null
+
+    /**
+     * Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
+     * POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference and feature
+     * calls; the edge refuses those calls from a public key without one. Null clears it.
+     */
+    fun setVisitorToken(token: String?) { visitorToken = token }
+
+    private fun visitorHeaders(): Map<String, String> =
+        visitorToken?.let { mapOf("X-Bivrotha-Visitor" to it) } ?: emptyMap()
     private var screenName: String? = null
     private var flagDoc: Map<String, Flag>? = null
     private var flagEnv: String? = null
@@ -408,7 +446,9 @@ class Bivrotha(
     fun features(patterns: List<String>): Map<String, Double> {
         val sid = synchronized(this) { if (!canPersonalize()) return emptyMap(); subjectId }
         val path = URLEncoder.encode(sid, "UTF-8").replace("+", "%20")
-        val (code, body) = reader.send("$endpoint/v1/profiles/$path/features?k=$k&purpose=personalization", null)
+        val (code, body) = reader.send(
+            "$endpoint/v1/profiles/$path/features?k=$k&purpose=personalization", null,
+            visitorHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         val out = LinkedHashMap<String, Double>()
         for (f in ((parseJson(body) as? Map<*, *>)?.get("features") as? List<*>).orEmpty()) {
@@ -454,7 +494,7 @@ class Bivrotha(
         if (include.isNotEmpty()) q += "&include=" + enc(include.joinToString(","))
         if (keys.isNotEmpty()) q += "&keys=" + enc(keys.joinToString(","))
         if (explain) q += "&explain=1"
-        val (code, body) = reader.send("$endpoint/v1/profiles/$path?$q", null)
+        val (code, body) = reader.send("$endpoint/v1/profiles/$path?$q", null, visitorHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         return parseJson(body) as? Map<*, *>
     }
@@ -473,7 +513,8 @@ class Bivrotha(
 
     private fun prefs(method: String, body: String?): Map<*, *>? {
         val path = synchronized(this) { if (status != Consent.GRANTED) return null; subjectPath() }
-        val (code, res) = requester.request(method, "$endpoint/v1/profiles/$path/preferences?k=$k", body)
+        val (code, res) = requester.request(
+            method, "$endpoint/v1/profiles/$path/preferences?k=$k", body, visitorHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         return parseJson(res) as? Map<*, *>
     }
