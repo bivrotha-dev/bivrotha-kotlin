@@ -63,12 +63,12 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the mobile cases of the shared
 
 ## Profile, preferences and shared devices
 
-| Call                                                            | Edge route                           | Notes                                                                           |
-| --------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------- |
-| `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`         | null without personalization consent                                            |
-| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences` | analytics consent is enough; uses `requester`                                   |
-| `messages(limit)`, `markRead(ids)` | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough |
-| `maxAccountsPerDevice` (default 3)                              |                                      | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| Call                                                            | Edge route                               | Notes                                                                           |
+| --------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`             | null without personalization consent                                            |
+| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; uses `requester`                                   |
+| `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
+| `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
 
 ## Compatibility and support
 
