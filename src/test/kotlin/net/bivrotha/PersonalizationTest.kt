@@ -208,4 +208,11 @@ class PersonalizationTest {
         assertEquals("PUT", calls.last().first)
         assertTrue(calls.last().second.endsWith("/v1/profiles/a3/preferences?k=pk"))
     }
+
+    @Test fun candidatesAndRemoved() {
+        val body = RecommendRequest(candidates = listOf(mapOf("id" to "n", "brand" to "Nike", "size" to 10.5))).body("s1")
+        assertEquals(listOf(mapOf("id" to "n", "brand" to "Nike", "size" to 10.5)), body["candidates"])
+        val r = parseRecommendations("""{"recId":"r","items":[],"removed":[{"id":"v1","reason":"seen"}]}""")
+        assertEquals(listOf(RemovedItem("v1", "seen")), r.removed)
+    }
 }

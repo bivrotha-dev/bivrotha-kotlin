@@ -126,7 +126,11 @@ data class Recommendations(
     val strategy: String?,
     val fallback: String?,
     val items: List<RecItem>,
+    /** Re-rank mode: candidates you sent that were left out, and why (seen, viewed, purchased, ...). */
+    val removed: List<RemovedItem> = emptyList(),
 )
+
+data class RemovedItem(val id: String, val reason: String)
 
 /** The one recommend body (docs/recommendations.md). Every field is optional. */
 data class RecommendRequest(
@@ -136,6 +140,8 @@ data class RecommendRequest(
     val itemId: String? = null,
     val segmentId: String? = null,
     val candidateIds: List<String>? = null,
+    /** Re-rank with attributes: maps of id, brand, size, category, price (number or amount/currency), ... */
+    val candidates: List<Map<String, Any?>>? = null,
     val seenIds: List<String>? = null,
     /** Sent as-is: see docs/recommendations.md section 6. */
     val filters: Map<String, Any?>? = null,
@@ -146,7 +152,7 @@ data class RecommendRequest(
 ) {
     internal fun body(subject: String?): Map<String, Any?> = linkedMapOf<String, Any?>(
         "subject" to subject, "slot" to slot, "catalog" to catalog, "strategy" to strategy,
-        "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "seenIds" to seenIds,
+        "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "candidates" to candidates, "seenIds" to seenIds,
         "filters" to filters, "rules" to rules, "limit" to limit, "purpose" to purpose, "fields" to fields,
     ).filterValues { it != null }
 }
@@ -165,7 +171,11 @@ internal fun parseRecommendations(body: String): Recommendations {
         )
     }
     val str = { k: String -> m[k] as? String }
-    return Recommendations(str("recId"), str("strategy"), str("fallback"), items)
+    val removed = (m["removed"] as? List<*>).orEmpty().mapNotNull {
+        val r = it as? Map<*, *> ?: return@mapNotNull null
+        RemovedItem(r["id"] as? String ?: return@mapNotNull null, r["reason"] as? String ?: "")
+    }
+    return Recommendations(str("recId"), str("strategy"), str("fallback"), items, removed)
 }
 
 /** JSON for nested maps and lists (request bodies); event attributes stay flat. */
