@@ -38,6 +38,7 @@ object Routes {
     const val WHOAMI = "/v1/whoami"
     const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
+    const val CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
 }
 
 /** Regional edge base URLs, by `region` option value. */
