@@ -280,6 +280,8 @@ class Bivrotha(
     /** Returns the connection type for `context.network.type` (wifi, cellular, ethernet, offline, other), or null. */
     private val network: (() -> String?)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Write proof (EV-23): returns the visitor token your backend minted for this anonymous id, or null. */
+    private val visitorTokenProvider: ((String) -> String?)? = null,
 ) {
     init {
         // Credential kind by prefix (DX-11): never print the key.
@@ -480,7 +482,8 @@ class Bivrotha(
             if (ans.status !in 200..299) {
                 // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
                 val err = BivrothaException.from(ans.status, ans.body, ans.retryAfterHeader)
-                if (ans.status < 400 || err.retryable) {
+                // a refusal of the write proof keeps the events for the next flush (EV-23)
+                if (ans.status < 400 || err.retryable || (visitorTokenProvider != null && visitorRefused(ans))) {
                     err.retryAfter?.let { retryNotBefore = System.currentTimeMillis() + it * 1000L }
                     return
                 }
@@ -617,6 +620,46 @@ class Bivrotha(
         return postJson(Routes.LOOKALIKE_SCORE, mapOf("seed" to seed) + options)
     }
 
+    /**
+     * App-to-web handoff: [forUrl] with a handoff token (`_bvh`) added, for a link the app opens in the
+     * browser. Returns [forUrl] unchanged without analytics consent, when the edge refuses (the host is
+     * not a property with handoff on) or does not answer, so a link always works.
+     */
+    fun handoffToken(forUrl: String): String {
+        val uri = try { java.net.URI(forUrl) } catch (_: Exception) { return forUrl }
+        val host = uri.host
+        if (uri.scheme !in listOf("http", "https") || host == null) return forUrl
+        val subject = synchronized(this) { if (status != Consent.GRANTED) return forUrl; subjectId }
+        val origin = "${uri.scheme}://$host" + (if (uri.port >= 0) ":${uri.port}" else "")
+        val token = try {
+            postJson(Routes.HANDOFF_ISSUE, mapOf("subject" to subject, "audience" to origin))["token"] as? String
+        } catch (_: Exception) { null } ?: return forUrl
+        val q = (uri.rawQuery ?: "").split("&").filter { it.isNotEmpty() && !it.startsWith("_bvh=") }
+        val query = (q + "_bvh=" + URLEncoder.encode(token, "UTF-8")).joinToString("&")
+        return forUrl.substringBefore('#').substringBefore('?') + "?" + query +
+            (uri.rawFragment?.let { "#$it" } ?: "")
+    }
+
+    /**
+     * Redeems the token of a link that opened the app: `networkId`, `sameOrg`, and `sourcePropertyId` and
+     * `subject` when `sameOrg`. Null when the link carries none, there is no consent, or the edge refuses.
+     */
+    fun redeemHandoff(url: String): Map<String, Any>? {
+        val token = try {
+            (java.net.URI(url).rawQuery ?: "").split("&").firstOrNull { it.startsWith("_bvh=") }
+                ?.substringAfter("=")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+        } catch (_: Exception) { null } ?: return null
+        val subject = synchronized(this) { if (status != Consent.GRANTED) return null; subjectId }
+        val j = try {
+            postJson(Routes.HANDOFF_REDEEM, mapOf("token" to token, "subject" to subject))
+        } catch (_: Exception) { return null }
+        val nid = j["network_id"] as? String ?: return null
+        val out = mutableMapOf<String, Any>("networkId" to nid, "sameOrg" to (j["same_org"] == true))
+        (j["source_property_id"] as? String)?.let { out["sourcePropertyId"] = it }
+        (j["subject"] as? String)?.let { out["subject"] = it }
+        return out
+    }
+
     private fun postJson(route: String, fields: Map<String, Any?>): Map<*, *> {
         val (code, body) = reader.send("$endpoint$route?k=$k", deepJson(fields.filterValues { it != null }), visitorHeaders())
         if (code !in 200..299) {
@@ -698,8 +741,31 @@ class Bivrotha(
         val parsed = events.mapNotNull { runCatching { parseJson(it) as? Map<String, Any?> }.getOrNull() }
         if (parsed.isEmpty()) return TransportAnswer(200)
         val body = toWireBatch(parsed, Instant.ofEpochMilli(clock()).toString()).json()
-        return transport.send("$endpoint${Routes.BATCH}?k=$k", body, appHeaders())
+        val url = "$endpoint${Routes.BATCH}?k=$k"
+        if (visitorTokenProvider == null) return transport.send(url, body, appHeaders())
+        // Write proof (EV-23): send the provider's token; on visitor_token_required / _invalid ask for a
+        // new one and send the same batch once more.
+        val first = transport.send(url, body, appHeaders() + providerHeader(renew = false))
+        if (!visitorRefused(first)) return first
+        return transport.send(url, body, appHeaders() + providerHeader(renew = true))
     }
+
+    private var providedToken: String? = null
+
+    /** The cached provider token until it expires (`v1.<expiry epoch seconds>.<sig>`), else a new one. */
+    private fun providerHeader(renew: Boolean): Map<String, String> {
+        val cached = providedToken
+        val exp = cached?.split(".")?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+        val token = if (!renew && cached != null && exp * 1000 > clock()) cached
+            else visitorTokenProvider?.invoke(anon).also { providedToken = it }
+        return if (token == null) emptyMap() else mapOf("X-Bivrotha-Visitor" to token)
+    }
+
+    private fun visitorRefused(a: TransportAnswer): Boolean =
+        (a.status == 401 || a.status == 403) &&
+            BivrothaException.from(a.status, a.body, a.retryAfterHeader).code.let {
+                it == "visitor_token_required" || it == "visitor_token_invalid"
+            }
 
     /** The session id (EV-22): the host's own, else one kept across events and rolled after the timeout of inactivity. */
     private fun touchSession(): String {
