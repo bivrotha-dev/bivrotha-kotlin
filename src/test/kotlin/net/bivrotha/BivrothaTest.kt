@@ -13,10 +13,15 @@ class Edge : Transport {
     var status = 200
     var offline = false
     var onlyAccepted = false
+    val appHeaders = ArrayList<String?>()
     override fun post(url: String, body: String): Int {
         if (offline) throw java.io.IOException("offline")
         if (status !in 200..299 && onlyAccepted) return status // conformance records accepted batches only
         urls.add(url); bodies.add(body); return status
+    }
+    override fun post(url: String, body: String, headers: Map<String, String>): Int {
+        val n = urls.size
+        return post(url, body).also { if (urls.size > n) appHeaders.add(headers["X-Bivrotha-App"]) }
     }
 }
 
@@ -116,6 +121,26 @@ class BivrothaTest {
             (want["path"] as String?)?.let { assertEquals("https://e$it", e.urls.first(), name) }
             if (want["storageEmpty"] == true) assertFalse(d.exists(), name)
             if (want["queueEmpty"] == true) assertTrue(File(d, "bvr_q.jsonl").let { !it.exists() || it.readText().isBlank() }, name)
+        }
+    }
+
+    // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without kotlin is skipped.
+    @Test fun appIdConformance() {
+        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["appId"] as Map<*, *>
+        for (c in (root["cases"] as List<*>).map { it as Map<*, *> }) {
+            if ((c["sdks"] as List<*>?)?.contains("kotlin") == false) continue
+            val name = c["name"] as String
+            val e = Edge()
+            val client = Bivrotha("pk", tmp(), "https://e", transport = e, appId = c["appId"] as String?)
+            for (st in (c["steps"] as List<*>).map { it as Map<*, *> }) when (st["do"]) {
+                "track" -> client.track(st["name"] as String)
+                "flush" -> client.flush()
+                "consent" -> client.setConsent(Consent.valueOf((st["state"] as String).uppercase()))
+                else -> throw AssertionError("$name: unknown step")
+            }
+            assertTrue(e.appHeaders.isNotEmpty(), name)
+            val want = (c["expect"] as Map<*, *>)["header"]
+            for (h in e.appHeaders) assertEquals(want, h, name)
         }
     }
 }

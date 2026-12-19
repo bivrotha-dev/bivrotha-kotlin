@@ -69,6 +69,7 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the mobile cases of the shared
 | `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; uses `requester`                                   |
 | `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
 | `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| `appId` (default none; on Android pass `context.packageName`)   |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |
 
 ## Lookalikes
 

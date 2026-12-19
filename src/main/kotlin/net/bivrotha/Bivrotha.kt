@@ -13,8 +13,14 @@ enum class Consent { GRANTED, DENIED, UNKNOWN }
 
 const val SDK_VERSION = "0.4.0"
 
-/** POSTs a JSON body to url and returns the HTTP status; throws when offline. */
-fun interface Transport { fun post(url: String, body: String): Int }
+/**
+ * POSTs a JSON body to url and returns the HTTP status; throws when offline. Override the headers
+ * overload to forward extra headers (the app id); the default drops them.
+ */
+fun interface Transport {
+    fun post(url: String, body: String): Int
+    fun post(url: String, body: String, headers: Map<String, String>): Int = post(url, body)
+}
 
 /**
  * Reads a response (flags, features, recommendations): GET when body is null, else POST. Override
@@ -188,12 +194,13 @@ internal fun deepJson(v: Any?): String = when (v) {
     else -> value(v)
 }
 
-val defaultTransport = Transport { url, body ->
-    http.send(
-        HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-        HttpResponse.BodyHandlers.discarding(),
-    ).statusCode()
+val defaultTransport = object : Transport {
+    override fun post(url: String, body: String) = post(url, body, emptyMap())
+    override fun post(url: String, body: String, headers: Map<String, String>): Int =
+        http.send(
+            builder(url, headers).POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+            HttpResponse.BodyHandlers.discarding(),
+        ).statusCode()
 }
 
 /**
@@ -217,6 +224,11 @@ class Bivrotha(
      */
     val maxAccountsPerDevice: Int = 3,
     private val requester: Requester = defaultRequester,
+    /**
+     * The app's package name, sent as `X-Bivrotha-App` on every request to the edge (EV-70) so a
+     * public source that lists app ids accepts it. On Android pass `context.packageName`.
+     */
+    private val appId: String? = null,
 ) {
     private val endpoint = endpoint.trimEnd('/')
     private val queueFile get() = File(dir, "bvr_q.jsonl")
@@ -238,8 +250,11 @@ class Bivrotha(
      */
     fun setVisitorToken(token: String?) { visitorToken = token }
 
+    private fun appHeaders(): Map<String, String> =
+        if (appId.isNullOrEmpty()) emptyMap() else mapOf("X-Bivrotha-App" to appId)
+
     private fun visitorHeaders(): Map<String, String> =
-        visitorToken?.let { mapOf("X-Bivrotha-Visitor" to it) } ?: emptyMap()
+        appHeaders() + (visitorToken?.let { mapOf("X-Bivrotha-Visitor" to it) } ?: emptyMap())
     private var screenName: String? = null
     private var flagDoc: Map<String, Flag>? = null
     private var flagEnv: String? = null
@@ -360,7 +375,7 @@ class Bivrotha(
      */
     @Synchronized
     fun refreshConfig(): Map<String, Any?> {
-        val (code, body) = reader.send("$endpoint${Routes.SDK_CONFIG}?k=$k", null)
+        val (code, body) = reader.send("$endpoint${Routes.SDK_CONFIG}?k=$k", null, appHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         @Suppress("UNCHECKED_CAST")
         val cfg = parseJson(body) as? Map<String, Any?> ?: emptyMap()
@@ -411,7 +426,7 @@ class Bivrotha(
         val miss = FlagDecision(fallback, fallback, false)
         if (!canPersonalize()) return miss
         val doc = flagDoc ?: try {
-            val (code, body) = reader.send("$endpoint${Routes.FLAGS}?k=$k", null)
+            val (code, body) = reader.send("$endpoint${Routes.FLAGS}?k=$k", null, appHeaders())
             if (code !in 200..299) return miss
             val (env, flags) = parseFlagDoc(body)
             flagEnv = env
@@ -483,7 +498,7 @@ class Bivrotha(
             if (status != Consent.GRANTED) return Recommendations(null, null, "no_consent", emptyList())
             if (personalizationOn) subjectId else null
         }
-        val (code, body) = reader.send("$endpoint${Routes.RECOMMEND}?k=$k", deepJson(q.body(subject)))
+        val (code, body) = reader.send("$endpoint${Routes.RECOMMEND}?k=$k", deepJson(q.body(subject)), appHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         return parseRecommendations(body)
     }
@@ -581,7 +596,7 @@ class Bivrotha(
     }
 
     private fun post(events: List<String>): Int {
-        return transport.post("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""")
+        return transport.post("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""", appHeaders())
     }
 
     private fun load(): List<String> = if (queueFile.exists()) queueFile.readLines().filter { it.isNotBlank() } else emptyList()

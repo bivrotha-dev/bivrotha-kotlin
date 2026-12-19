@@ -2,6 +2,12 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Added
+
+- `appId` constructor option (on Android pass `context.packageName`). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70). `Transport` gains a `post(url, body, headers)` overload that forwards it; a custom transport that only overrides the two-argument `post` drops the header.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
