@@ -13,8 +13,18 @@ enum class Consent { GRANTED, DENIED, UNKNOWN }
 
 const val SDK_VERSION = "0.4.1"
 
-/** POSTs a JSON body to url and returns the HTTP status; throws when offline. */
-fun interface Transport { fun post(url: String, body: String): Int }
+/** What a batch send got back: the status, and (when the transport reads them) the body and Retry-After header. */
+class TransportAnswer(val status: Int, val body: String = "", val retryAfterHeader: String? = null)
+
+/**
+ * POSTs a JSON body to url and returns the HTTP status; throws when offline. A transport that
+ * can also read the answer overrides [send]; the default wraps [post], so a status-only
+ * transport keeps working and the status alone decides the retry.
+ */
+fun interface Transport {
+    fun post(url: String, body: String): Int
+    fun send(url: String, body: String): TransportAnswer = TransportAnswer(post(url, body))
+}
 
 /**
  * Reads a response (flags, features, recommendations): GET when body is null, else POST. Override
@@ -68,8 +78,26 @@ val defaultRequester = object : Requester {
 }
 
 /** [code] is the edge's error code when it sent one, e.g. 403 `server_only` (a public key named a known user). */
-class BivrothaException(val status: Int, val code: String? = null) :
-    Exception("bivrotha: status $status" + (code?.let { " $it" } ?: ""))
+class BivrothaException(
+    val status: Int,
+    val code: String? = null,
+    /** The body's own answer, else true for 408, 429 and 5xx. */
+    val retryable: Boolean = status == 408 || status == 429 || status >= 500,
+    /** Seconds to wait: the body's retryAfter, else the Retry-After header; null when neither. */
+    val retryAfter: Int? = null,
+) : Exception("bivrotha: status $status" + (code?.let { " $it" } ?: "")) {
+    companion object {
+        /** The error for a non-2xx answer; [body] is the raw response text (any non-JSON text is fine). */
+        fun from(status: Int, body: String, retryAfterHeader: String? = null): BivrothaException {
+            val obj = runCatching { parseJson(body) as? Map<*, *> }.getOrNull()
+            val wait = listOf((obj?.get("retryAfter") as? Number)?.toInt(), retryAfterHeader?.trim()?.toIntOrNull())
+                .firstOrNull { it != null && it > 0 }
+            val byStatus = status == 408 || status == 429 || status >= 500
+            return BivrothaException(
+                status, obj?.get("error") as? String, obj?.get("retryable") as? Boolean ?: byStatus, wait)
+        }
+    }
+}
 
 /** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
 data class Variant(val key: String, val weight: Double, val value: Any? = null)
@@ -194,12 +222,16 @@ internal fun deepJson(v: Any?): String = when (v) {
     else -> value(v)
 }
 
-val defaultTransport = Transport { url, body ->
-    http.send(
-        HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-        HttpResponse.BodyHandlers.discarding(),
-    ).statusCode()
+val defaultTransport = object : Transport {
+    override fun post(url: String, body: String): Int = send(url, body).status
+    override fun send(url: String, body: String): TransportAnswer {
+        val res = http.send(
+            HttpRequest.newBuilder(URI(url)).header("content-type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        return TransportAnswer(res.statusCode(), res.body(), res.headers().firstValue("retry-after").orElse(null))
+    }
 }
 
 /**
@@ -239,6 +271,7 @@ class Bivrotha(
     private val accFile get() = File(dir, "bvr_acc")
     private var remoteCap: Int? = null
     private var status = Consent.UNKNOWN
+    private var retryNotBefore = 0L
     private var personalizationOn = false
     private val mem = ArrayList<String>()
     private var anon = uuidv7()
@@ -395,13 +428,22 @@ class Bivrotha(
     @Synchronized
     fun flush() {
         if (status != Consent.GRANTED) return
+        // the server asked for a wait (Retry-After / retryAfter): nothing leaves before it passes
+        if (System.currentTimeMillis() < retryNotBefore) return
         while (true) {
             val q = load()
             if (q.isEmpty()) return
             val batch = q.take(batchSize)
-            val code = try { post(batch) } catch (_: Exception) { return }
-            val permanent = code in 400..499 && code != 408 && code != 429
-            if (code !in 200..299 && !permanent) return
+            val ans = try { send(batch) } catch (_: Exception) { return }
+            if (ans.status !in 200..299) {
+                // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
+                val err = BivrothaException.from(ans.status, ans.body, ans.retryAfterHeader)
+                if (ans.status < 400 || err.retryable) {
+                    err.retryAfter?.let { retryNotBefore = System.currentTimeMillis() + it * 1000L }
+                    return
+                }
+            }
+            retryNotBefore = 0
             save(load().drop(batch.size))
         }
     }
@@ -536,8 +578,7 @@ class Bivrotha(
     private fun postJson(route: String, fields: Map<String, Any?>): Map<*, *> {
         val (code, body) = reader.send("$endpoint$route?k=$k", deepJson(fields.filterValues { it != null }), visitorHeaders())
         if (code !in 200..299) {
-            val err = runCatching { (parseJson(body) as? Map<*, *>)?.get("error") as? String }.getOrNull()
-            throw BivrothaException(code, err)
+            throw BivrothaException.from(code, body)
         }
         return parseJson(body) as? Map<*, *> ?: emptyMap<String, Any?>()
     }
@@ -603,8 +644,10 @@ class Bivrotha(
         return parseJson(res) as? Map<*, *>
     }
 
-    private fun post(events: List<String>): Int {
-        return transport.post("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""")
+    private fun post(events: List<String>): Int = send(events).status
+
+    private fun send(events: List<String>): TransportAnswer {
+        return transport.send("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""")
     }
 
     private fun load(): List<String> = if (queueFile.exists()) queueFile.readLines().filter { it.isNotBlank() } else emptyList()
