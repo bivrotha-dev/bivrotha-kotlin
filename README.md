@@ -70,6 +70,18 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the mobile cases of the shared
 | `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
 | `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
 
+## Lookalikes
+
+```kotlin
+val out = bv.lookalike(mapOf("localHour" to 21))               // anonymous, context-only
+bv.setVisitorToken(tokenFromYourServer)                          // rides in X-Bivrotha-Visitor
+val s = bv.lookalikeScore("best_customers", mapOf("subject" to mapOf("accountId" to "u_9")))
+```
+
+A public key naming a known user without a valid visitor token throws `BivrothaException` with
+`status == 403` and `code == "server_only"`. A custom `Reader` must override the headers overload
+to forward the token.
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, retries, UUIDv7 ids, purposes.

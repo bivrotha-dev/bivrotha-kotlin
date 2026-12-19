@@ -67,7 +67,9 @@ val defaultRequester = object : Requester {
     }
 }
 
-class BivrothaException(val status: Int) : Exception("bivrotha: status $status")
+/** [code] is the edge's error code when it sent one, e.g. 403 `server_only` (a public key named a known user). */
+class BivrothaException(val status: Int, val code: String? = null) :
+    Exception("bivrotha: status $status" + (code?.let { " $it" } ?: ""))
 
 /** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
 data class Variant(val key: String, val weight: Double, val value: Any? = null)
@@ -231,7 +233,7 @@ class Bivrotha(
 
     /**
      * Sets the visitor token (PRO-6) your server minted for this app's anonymous id with
-     * POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference and feature
+     * POST /v1/visitor-tokens. It is sent as X-Bivrotha-Visitor on profile, preference, feature, lookalike
      * calls; the edge refuses those calls from a public key without one. Null clears it.
      */
     fun setVisitorToken(token: String?) { visitorToken = token }
@@ -509,8 +511,11 @@ class Bivrotha(
     }
 
     private fun postJson(route: String, fields: Map<String, Any?>): Map<*, *> {
-        val (code, body) = reader.send("$endpoint$route?k=$k", deepJson(fields.filterValues { it != null }))
-        if (code !in 200..299) throw BivrothaException(code)
+        val (code, body) = reader.send("$endpoint$route?k=$k", deepJson(fields.filterValues { it != null }), visitorHeaders())
+        if (code !in 200..299) {
+            val err = runCatching { (parseJson(body) as? Map<*, *>)?.get("error") as? String }.getOrNull()
+            throw BivrothaException(code, err)
+        }
         return parseJson(body) as? Map<*, *> ?: emptyMap<String, Any?>()
     }
 
