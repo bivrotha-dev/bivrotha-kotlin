@@ -9,6 +9,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - `recommendations(q)` is the documented name of the full-response call (`recommend(q)` stays); `recommend(candidateIds)` returns `recommendations(...).items`.
 - `Recommendations` carries `variant` and `personalized`.
 - `appId` constructor option (on Android pass `context.packageName`). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70). `Transport` gains a `post(url, body, headers)` overload that forwards it; a custom transport that only overrides the two-argument `post` drops the header.
+- `eventIdFrom(namespace, vararg parts)`: a deterministic UUIDv5 event id every SDK derives the same way, so a fact reported twice is one event (EV-18).
+- Batches are sent in the wire form with `defaults` (EV-20): the fields every event of a flush shares (`purposes`, `consentRef`, and the common sub-keys of `subject`, `context`, `provenance`) are sent once, plus one batch-level `sentAt` stamped when the batch is sent, never when queued. The disk queue format is unchanged, so events queued by an older version are sent the same way. `toWireBatch(events, sentAt)` is public.
+- W3C trace context (DX-107): `track(name, attrs, traceparent)` and the `traceparent` constructor option (a function, called once per event) attach a valid `traceparent` as the event's top-level field; an invalid one, or a throwing option, sends none. `validTraceparent(value)` is public.
+- Typed app context (EV-21): events carry `context.surface`, `app` (name, version, build, namespace, `installSource`), `os`, `device`, `screen` (size, density and the current screen name), `network.type` (the `network` option) and `campaign` (from `openUrl` utm_*). The `host` option takes a `HostInfo`; `HostInfo.detect(context)` reads `android.os.Build` and, given the app's `Context`, the app facts and `DisplayMetrics` (by reflection, no Android dependency); on a plain JVM it sends the OS name and version only. No identifiers are read.
+- Session id (EV-22): every event carries `context.sessionId`. The `sessionId` option hands in the host app's own id; otherwise the SDK keeps one and rolls it after `sessionTimeoutMs` (default 30 minutes) without an event, or the property's `sessionTimeoutSeconds` from `refreshConfig()` when set.
 
 ### Changed
 

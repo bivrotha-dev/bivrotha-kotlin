@@ -25,6 +25,23 @@ class Edge : Transport {
     }
 }
 
+/** The events of a batch body with its `defaults` applied (subject, context, provenance merge one level deep). */
+fun eventsOf(body: String): List<Map<*, *>> {
+    val b = parseJson(body) as Map<*, *>
+    val d = b["defaults"] as Map<*, *>? ?: emptyMap<String, Any?>()
+    return (b["events"] as List<*>).map { it as Map<*, *> }.map { ev ->
+        val out = LinkedHashMap<Any?, Any?>()
+        for ((k, v) in d) out[k] = v
+        for ((k, v) in ev) {
+            val base = d[k]
+            out[k] = if (v is Map<*, *> && base is Map<*, *> && k.toString() in setOf("context", "subject", "provenance")) {
+                LinkedHashMap<Any?, Any?>().also { m -> m.putAll(base); m.putAll(v) }
+            } else v
+        }
+        out
+    }
+}
+
 class BivrothaTest {
     private fun tmp(): File = Files.createTempDirectory("bvr").toFile().also { it.deleteRecursively() }
 
@@ -111,12 +128,17 @@ class BivrothaTest {
             (want["sentCounts"] as List<*>?)?.let { w -> assertEquals(w.map { (it as Double).toInt() }, sent.map { it.size }, name) }
             val idRe = Regex(inv["eventId"] as String)
             for (b in e.bodies) {
-                val evs = (parseJson(b) as Map<*, *>)["events"] as List<*>
-                for (ev in evs.map { it as Map<*, *> }) {
+                for (ev in eventsOf(b)) {
                     assertTrue(idRe.matches(ev["eventId"] as String), name)
                     assertTrue(inv["purpose"] in (ev["purposes"] as List<*>), name)
                     assertEquals(inv["schemaVersion"], ev["schemaVersion"], name)
                 }
+            }
+            (want["wire"] as Map<*, *>?)?.let { w ->
+                val body = parseJson(e.bodies.first()) as Map<*, *>
+                for (k in w["defaults"] as List<*>) assertTrue(k in (body["defaults"] as Map<*, *>), "$name: defaults.$k")
+                for (k in (w["eventsOmit"] as List<*>?).orEmpty())
+                    for (ev in body["events"] as List<*>) assertFalse(k in (ev as Map<*, *>), "$name: event.$k")
             }
             (want["path"] as String?)?.let { assertEquals("https://e$it", e.urls.first(), name) }
             if (want["storageEmpty"] == true) assertFalse(d.exists(), name)

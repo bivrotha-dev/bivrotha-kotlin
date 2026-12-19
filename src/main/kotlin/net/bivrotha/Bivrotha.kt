@@ -263,6 +263,23 @@ class Bivrotha(
      * public source that lists app ids accepts it. On Android pass `context.packageName`.
      */
     private val appId: String? = null,
+    /** The typed app context (EV-21): surface, app, os, device, screen. Default [HostInfo.detect] (no Android Context). */
+    private val host: HostInfo = HostInfo.detect(),
+    /** The host app's own session id (EV-22); the SDK then keeps and rolls none and sends this as `context.sessionId`. */
+    private val sessionId: (() -> String)? = null,
+    /**
+     * Inactivity after which events get a new `context.sessionId`. Default 30 minutes. The property's
+     * `sessionTimeoutSeconds` (event policy, served by [refreshConfig]) overrides it.
+     */
+    private val sessionTimeoutMs: Long = 30 * 60_000L,
+    /**
+     * Returns the W3C `traceparent` to attach to the event being tracked (DX-107), for example from your
+     * tracer's active span, or null for none. Called once per event; an invalid value is not sent.
+     */
+    private val traceparent: (() -> String?)? = null,
+    /** Returns the connection type for `context.network.type` (wifi, cellular, ethernet, offline, other), or null. */
+    private val network: (() -> String?)? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     init {
         // Credential kind by prefix (DX-11): never print the key.
@@ -304,6 +321,10 @@ class Bivrotha(
     private val exposed = HashSet<String>()
     private var groupId: String? = null
     private var killed = false
+    private var sid: String? = null
+    private var sidAt = 0L
+    private var remoteSessionSeconds: Int? = null
+    private var campaign: Map<String, String>? = null
 
     val consent: Consent @Synchronized get() = status
     val personalization: Boolean @Synchronized get() = personalizationOn
@@ -357,12 +378,20 @@ class Bivrotha(
     fun setPushToken(token: String, provider: String = "fcm") = track("\$push_token", mapOf("provider" to provider, "token" to token))
 
     /** Tracks `deep_link_opened` with utm_* attribution (pass intent.data); the rest of the query is never sent. */
-    fun openUrl(url: String) = track("deep_link_opened", attribution(url))
+    @Synchronized
+    fun openUrl(url: String) {
+        val a = attribution(url)
+        val c = linkedMapOf("source" to "utm_source", "medium" to "utm_medium", "name" to "utm_campaign",
+            "term" to "utm_term", "content" to "utm_content")
+            .mapNotNull { (k, u) -> (a[u] as? String)?.let { k to it.take(128) } }.toMap()
+        if (c.isNotEmpty()) campaign = c
+        track("deep_link_opened", a)
+    }
 
     @Synchronized
-    fun track(name: String, attrs: Map<String, Any?> = emptyMap()) {
+    fun track(name: String, attrs: Map<String, Any?> = emptyMap(), traceparent: String? = null) {
         if (killed) return // remote kill switch: not even held
-        val e = make(name, attrs)
+        val e = make(name, attrs, traceparent)
         when (status) {
             Consent.DENIED -> {}
             Consent.UNKNOWN -> { mem.add(e); while (mem.size > maxQueue) mem.removeAt(0) }
@@ -424,6 +453,7 @@ class Bivrotha(
         val cfg = parseJson(body) as? Map<String, Any?> ?: emptyMap()
         killed = cfg["enabled"] == false
         remoteCap = (cfg["maxAccountsPerDevice"] as? Number)?.toInt()
+        remoteSessionSeconds = (cfg["sessionTimeoutSeconds"] as? Number)?.toInt()?.takeIf { it > 0 }
         if (killed) { mem.clear(); queueFile.delete() }
         return cfg
     }
@@ -431,6 +461,7 @@ class Bivrotha(
     @Synchronized
     fun reset() {
         groupId = null
+        sid = null; campaign = null
         accountId = null; anon = uuidv7(); mem.clear(); queueFile.delete(); flagDoc = null; exposed.clear()
         if (status == Consent.GRANTED) idFile.writeText(anon)
     }
@@ -657,8 +688,47 @@ class Bivrotha(
 
     private fun post(events: List<String>): Int = send(events).status
 
+    /**
+     * Sends the batch in its wire form (EV-20): shared fields once in `defaults`, and one `sentAt`
+     * stamped now, when the batch is sent, never when its events were queued. Lines of the disk queue
+     * that do not parse (a torn write) are skipped, so they leave the queue with the batch.
+     */
     private fun send(events: List<String>): TransportAnswer {
-        return transport.send("$endpoint${Routes.BATCH}?k=$k", """{"events":[${events.joinToString(",")}]}""", appHeaders())
+        @Suppress("UNCHECKED_CAST")
+        val parsed = events.mapNotNull { runCatching { parseJson(it) as? Map<String, Any?> }.getOrNull() }
+        if (parsed.isEmpty()) return TransportAnswer(200)
+        val body = toWireBatch(parsed, Instant.ofEpochMilli(clock()).toString()).json()
+        return transport.send("$endpoint${Routes.BATCH}?k=$k", body, appHeaders())
+    }
+
+    /** The session id (EV-22): the host's own, else one kept across events and rolled after the timeout of inactivity. */
+    private fun touchSession(): String {
+        sessionId?.let { f -> runCatching { f() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it.take(128) } }
+        val now = clock()
+        val timeout = remoteSessionSeconds?.let { it * 1000L } ?: sessionTimeoutMs
+        val cur = sid
+        val id = if (cur == null || now - sidAt > timeout) {
+            campaign = null // a new session starts a new landing
+            uuidv7(now).also { sid = it }
+        } else cur
+        sidAt = now
+        return id
+    }
+
+    /** The typed context of one event: locale, timezone, session id and what the host and the app tell. */
+    private fun contextJson(): String {
+        val c = LinkedHashMap<String, Any?>()
+        c["locale"] = java.util.Locale.getDefault().toLanguageTag()
+        c["timezone"] = java.util.TimeZone.getDefault().id
+        c.putAll(host.contextFields())
+        c["sessionId"] = touchSession()
+        val screen = LinkedHashMap<String, Any?>((c["screen"] as? Map<*, *>).orEmpty().entries.associate { it.key.toString() to it.value })
+        screenName?.let { screen["name"] = it.take(256) }
+        if (screen.isNotEmpty()) c["screen"] = screen
+        val net = runCatching { network?.invoke() }.getOrNull()
+        if (net != null && net in NETWORK_TYPES) c["network"] = mapOf("type" to net)
+        campaign?.let { c["campaign"] = it }
+        return deepJson(c)
     }
 
     private fun load(): List<String> = if (queueFile.exists()) queueFile.readLines().filter { it.isNotBlank() } else emptyList()
@@ -670,21 +740,26 @@ class Bivrotha(
         tmp.renameTo(queueFile)
     }
 
-    private fun make(name: String, raw: Map<String, Any?>): String {
+    private fun make(name: String, raw: Map<String, Any?>, perEvent: String? = null): String {
         val g = groupId
         val grouped = g != null && name != "consent.revoke" && "\$group_id" !in raw
         val attrs = if (grouped) raw + mapOf("\$group_id" to g) else raw
+        val tp = validTraceparent(perEvent)
+            ?: validTraceparent(runCatching { traceparent?.invoke() }.getOrNull())
         val acct = accountId?.let { ""","accountId":${js(it)}""" } ?: ""
         return """{"eventId":${js(uuidv7())},"eventName":${js(name)},"schemaVersion":1,""" +
             """"occurredAt":${js(Instant.now().toString())},"subject":{"propertyIdScoped":${js(anon)}$acct},""" +
             // the edge rejects events without a purpose; events only leave after analytics consent
             """"purposes":["PURPOSE_ANALYTICS"],""" +
             // context is a closed proto message on the edge: unknown keys reject the whole event
-            """"context":{"locale":${js(java.util.Locale.getDefault().toLanguageTag())},""" +
-            """"timezone":${js(java.util.TimeZone.getDefault().id)}},""" +
-            """"attributes":${obj(attrs)},"provenance":{"sdk":"bivrotha-kotlin","sdkVersion":"$SDK_VERSION"}}"""
+            """"context":${contextJson()},""" +
+            """"attributes":${obj(attrs)},"provenance":{"sdk":"bivrotha-kotlin","sdkVersion":"$SDK_VERSION"}""" +
+            // DX-107: the event's own value wins over the app's; an invalid one is not sent
+            (tp?.let { ""","traceparent":${js(it)}""" } ?: "") + "}"
     }
 }
+
+private val NETWORK_TYPES = setOf("wifi", "cellular", "ethernet", "offline", "other")
 
 private val rng = SecureRandom()
 

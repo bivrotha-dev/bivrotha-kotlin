@@ -187,13 +187,14 @@ class PersonalizationTest {
         c.screen("Home"); c.screen("Cart")
         c.openUrl("myapp://product/1?utm_source=mail&token=secret#x")
         c.setPushToken("tok")
-        val evs = e.bodies.flatMap { ((parseJson(it) as Map<*, *>)["events"] as List<*>).map { x -> x as Map<*, *> } }
+        val evs = e.bodies.flatMap { eventsOf(it) }
         assertEquals(mapOf("screen" to "Cart", "from" to "Home"), evs[1]["attributes"])
         assertEquals(mapOf("link" to "myapp://product/1", "utm_source" to "mail"), evs[2]["attributes"])
         assertEquals(mapOf("provider" to "fcm", "token" to "tok"), evs[3]["attributes"])
         for (ev in evs) {
             assertEquals(listOf("PURPOSE_ANALYTICS"), ev["purposes"])
-            assertEquals(setOf("locale", "timezone"), (ev["context"] as Map<*, *>).keys)
+            val keys = (ev["context"] as Map<*, *>).keys
+            assertTrue(keys.containsAll(listOf("locale", "timezone", "surface", "sessionId")), keys.toString())
         }
     }
 
