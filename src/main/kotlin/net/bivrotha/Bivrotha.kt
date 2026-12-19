@@ -11,7 +11,7 @@ import java.security.SecureRandom
 
 enum class Consent { GRANTED, DENIED, UNKNOWN }
 
-const val SDK_VERSION = "0.4.0"
+const val SDK_VERSION = "0.4.1"
 
 /** POSTs a JSON body to url and returns the HTTP status; throws when offline. */
 fun interface Transport { fun post(url: String, body: String): Int }
