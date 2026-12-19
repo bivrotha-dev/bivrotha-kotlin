@@ -42,6 +42,7 @@ object Routes {
     const val WHOAMI = "/v1/whoami"
     const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
+    const val IMPORT_STATUS = "/v1/import/status"
     const val CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
     const val HANDOFF_ISSUE = "/v1/handoff/issue"
     const val HANDOFF_REDEEM = "/v1/handoff/redeem"
