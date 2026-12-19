@@ -112,7 +112,7 @@ class PersonalizationTest {
 
     // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
     @Test fun sharedFlagsV2Vectors() {
-        val root = parseJson(File("../flags-v2-vectors.json").readText()) as Map<*, *>
+        val root = parseJson(File("testdata/flags-v2-vectors.json").readText()) as Map<*, *>
         for (b in (root["bucket"] as List<*>).map { it as Map<*, *> }) {
             val got = Flags.bucket(b["salt"] as String, b["flag"] as String, b["subject"] as String)
             assertEquals(b["value"], "%.12f".format(java.util.Locale.ROOT, got))
