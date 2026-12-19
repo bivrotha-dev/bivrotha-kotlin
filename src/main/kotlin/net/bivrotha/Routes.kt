@@ -30,5 +30,14 @@ object Routes {
     const val BULK_IMPORT = "/v1/import"
     const val SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     const val CONSENT = "/v1/consent/{subject}"
+    const val STATUS = "/v1/status"
     const val EVENT_FATES = "/v1/events/fates"
 }
+
+/** Regional edge base URLs, by `region` option value. */
+val REGIONS: Map<String, String> = mapOf(
+    "us" to "https://edge.bivrotha.com",
+    "eu" to "https://edge-eu.bivrotha.com",
+    "uk" to "https://edge-uk.bivrotha.com",
+    "apac" to "https://edge-apac.bivrotha.com",
+)
