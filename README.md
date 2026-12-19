@@ -17,7 +17,7 @@ implementation("com.bivrotha:bivrotha-kotlin:0.2.0") // package net.bivrotha
 ```kotlin
 import net.bivrotha.*
 
-val bvr = Bivrotha("pk_live_...", File(context.filesDir, "bivrotha"))
+val bvr = Bivrotha("bvp_...", File(context.filesDir, "bivrotha"))
 
 bvr.setConsent(Consent.GRANTED)       // from your consent screen / UMP result; DENIED drops and purges
 bvr.setPersonalization(true)          // flags, features, recommendations
@@ -29,7 +29,7 @@ intent.data?.let { bvr.openUrl(it.toString()) } // utm_* attribution only
 bvr.setPushToken(fcmToken)
 
 val v = bvr.variant("checkout_v2", fallback = "control")
-val interests = bvr.features(listOf("interest.*"))
+val interests = bvr.features(listOf("affinity:*", "intent"))
 val ranked = bvr.recommend(listOf("l_1", "l_2"), limit = 2)
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 val recs = bvr.recommend(RecommendRequest(slot = "home", strategy = "for_you"))
