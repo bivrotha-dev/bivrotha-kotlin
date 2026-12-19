@@ -31,4 +31,6 @@ object Routes {
     const val SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     const val CONSENT = "/v1/consent/{subject}"
     const val EVENT_FATES = "/v1/events/fates"
+    const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
+    const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
 }
