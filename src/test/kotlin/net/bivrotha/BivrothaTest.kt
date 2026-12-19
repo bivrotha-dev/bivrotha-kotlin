@@ -86,6 +86,8 @@ class BivrothaTest {
             assertEquals(v["value"], "%.12f".format(java.util.Locale.ROOT, Flags.bucket(v["salt"] as String, v["flag"] as String, v["subject"] as String)))
         }
         for (c in cases.map { it as Map<*, *> }) {
+            // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
+            if (c["requires"] != null) continue
             val name = c["name"] as String
             val e = Edge().apply { onlyAccepted = true }; val d = tmp()
             val mk = { Bivrotha("pk", d, "https://e", transport = e) }
