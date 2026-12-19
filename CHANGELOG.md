@@ -6,8 +6,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
-- `recommendations(q)` is the documented name of the full-response call (`recommend(q)` stays); `recommend(candidateIds)` returns `recommendations(...).items`.
-- `Recommendations` carries `variant` and `personalized`.
 - `appId` constructor option (on Android pass `context.packageName`). Every request to the edge carries it as `X-Bivrotha-App`, so a public source that lists app ids accepts the app (EV-70). `Transport` gains a `post(url, body, headers)` overload that forwards it; a custom transport that only overrides the two-argument `post` drops the header.
 - `eventIdFrom(namespace, vararg parts)`: a deterministic UUIDv5 event id every SDK derives the same way, so a fact reported twice is one event (EV-18).
 - Batches are sent in the wire form with `defaults` (EV-20): the fields every event of a flush shares (`purposes`, `consentRef`, and the common sub-keys of `subject`, `context`, `provenance`) are sent once, plus one batch-level `sentAt` stamped when the batch is sent, never when queued. The disk queue format is unchanged, so events queued by an older version are sent the same way. `toWireBatch(events, sentAt)` is public.
@@ -19,7 +17,13 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key throws `BivrothaException` with code `secret_key_in_client`; a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
 - Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
+
 ## [0.4.1] - 2026-12-19
+
+### Added
+
+- `recommendations(q)` is the documented name of the full-response call (`recommend(q)` stays); `recommend(candidateIds)` returns `recommendations(...).items`.
+- `Recommendations` carries `variant` and `personalized`.
 
 ## [0.4.0] - 2026-12-18
 
