@@ -63,12 +63,35 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the mobile cases of the shared
 
 ## Profile, preferences and shared devices
 
-| Call                                                            | Edge route                               | Notes                                                                           |
-| --------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------- |
-| `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`             | null without personalization consent                                            |
-| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; uses `requester`                                   |
-| `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                            |
-| `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins |
+| Call                                                            | Edge route                               | Notes                                                                                         |
+| --------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`             | null without personalization consent                                                          |
+| `preferences()`, `setPreferences(values)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; uses `requester`                                                 |
+| `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                                          |
+| `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins               |
+| `appId` (default none; on Android pass `context.packageName`)   |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |
+
+## Event ids, batches, trace and context
+
+```kotlin
+val id = eventIdFrom("orders", "shop-1", "o-1") // same facts, same id, in every SDK (EV-18)
+
+val bvr = Bivrotha(
+    "bvp_...", filesDir,
+    host = HostInfo.detect(applicationContext),      // surface, app, os, device, screen (EV-21); no identifiers
+    network = { "wifi" },                            // context.network.type: wifi, cellular, ethernet, offline, other
+    traceparent = { tracer.currentTraceparent() },   // W3C trace context (DX-107); invalid values are not sent
+    sessionId = null,                                // or { hostSessionId } to send your own (EV-22)
+    sessionTimeoutMs = 30 * 60_000L,                 // the property's sessionTimeoutSeconds (refreshConfig) wins
+)
+bvr.track("checkout", mapOf("total" to 12), traceparent = "00-<trace id>-<parent id>-01") // per event wins
+```
+
+- `eventIdFrom(namespace, vararg parts)` is a UUIDv5; use it as the event id of a fact other systems also report.
+- A flush sends `{"events": [...], "defaults": {...}}` (EV-20): fields shared by every event are in `defaults` once, with one `sentAt` stamped when the batch is sent. `toWireBatch(events, sentAt)` builds it; the disk queue keeps plain events.
+- `validTraceparent(value)` returns the value when it is valid W3C trace context, else null.
+- `HostInfo` fills `context.surface`, `app` (including `installSource`), `os`, `device` and `screen`; build one by hand for another host.
+- Every event carries `context.sessionId`; it rolls after the inactivity timeout.
 
 ## Lookalikes
 

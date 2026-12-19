@@ -13,10 +13,32 @@ class Edge : Transport {
     var status = 200
     var offline = false
     var onlyAccepted = false
+    val appHeaders = ArrayList<String?>()
     override fun post(url: String, body: String): Int {
         if (offline) throw java.io.IOException("offline")
         if (status !in 200..299 && onlyAccepted) return status // conformance records accepted batches only
         urls.add(url); bodies.add(body); return status
+    }
+    override fun post(url: String, body: String, headers: Map<String, String>): Int {
+        val n = urls.size
+        return post(url, body).also { if (urls.size > n) appHeaders.add(headers["X-Bivrotha-App"]) }
+    }
+}
+
+/** The events of a batch body with its `defaults` applied (subject, context, provenance merge one level deep). */
+fun eventsOf(body: String): List<Map<*, *>> {
+    val b = parseJson(body) as Map<*, *>
+    val d = b["defaults"] as Map<*, *>? ?: emptyMap<String, Any?>()
+    return (b["events"] as List<*>).map { it as Map<*, *> }.map { ev ->
+        val out = LinkedHashMap<Any?, Any?>()
+        for ((k, v) in d) out[k] = v
+        for ((k, v) in ev) {
+            val base = d[k]
+            out[k] = if (v is Map<*, *> && base is Map<*, *> && k.toString() in setOf("context", "subject", "provenance")) {
+                LinkedHashMap<Any?, Any?>().also { m -> m.putAll(base); m.putAll(v) }
+            } else v
+        }
+        out
     }
 }
 
@@ -106,16 +128,41 @@ class BivrothaTest {
             (want["sentCounts"] as List<*>?)?.let { w -> assertEquals(w.map { (it as Double).toInt() }, sent.map { it.size }, name) }
             val idRe = Regex(inv["eventId"] as String)
             for (b in e.bodies) {
-                val evs = (parseJson(b) as Map<*, *>)["events"] as List<*>
-                for (ev in evs.map { it as Map<*, *> }) {
+                for (ev in eventsOf(b)) {
                     assertTrue(idRe.matches(ev["eventId"] as String), name)
                     assertTrue(inv["purpose"] in (ev["purposes"] as List<*>), name)
                     assertEquals(inv["schemaVersion"], ev["schemaVersion"], name)
                 }
             }
+            (want["wire"] as Map<*, *>?)?.let { w ->
+                val body = parseJson(e.bodies.first()) as Map<*, *>
+                for (k in w["defaults"] as List<*>) assertTrue(k in (body["defaults"] as Map<*, *>), "$name: defaults.$k")
+                for (k in (w["eventsOmit"] as List<*>?).orEmpty())
+                    for (ev in body["events"] as List<*>) assertFalse(k in (ev as Map<*, *>), "$name: event.$k")
+            }
             (want["path"] as String?)?.let { assertEquals("https://e$it", e.urls.first(), name) }
             if (want["storageEmpty"] == true) assertFalse(d.exists(), name)
             if (want["queueEmpty"] == true) assertTrue(File(d, "bvr_q.jsonl").let { !it.exists() || it.readText().isBlank() }, name)
+        }
+    }
+
+    // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without kotlin is skipped.
+    @Test fun appIdConformance() {
+        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["appId"] as Map<*, *>
+        for (c in (root["cases"] as List<*>).map { it as Map<*, *> }) {
+            if ((c["sdks"] as List<*>?)?.contains("kotlin") == false) continue
+            val name = c["name"] as String
+            val e = Edge()
+            val client = Bivrotha("pk", tmp(), "https://e", transport = e, appId = c["appId"] as String?)
+            for (st in (c["steps"] as List<*>).map { it as Map<*, *> }) when (st["do"]) {
+                "track" -> client.track(st["name"] as String)
+                "flush" -> client.flush()
+                "consent" -> client.setConsent(Consent.valueOf((st["state"] as String).uppercase()))
+                else -> throw AssertionError("$name: unknown step")
+            }
+            assertTrue(e.appHeaders.isNotEmpty(), name)
+            val want = (c["expect"] as Map<*, *>)["header"]
+            for (h in e.appHeaders) assertEquals(want, h, name)
         }
     }
 }
