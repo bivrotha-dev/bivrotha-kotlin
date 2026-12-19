@@ -90,6 +90,28 @@ class PersonalizationTest {
         assertEquals(4.0, body["limit"])
     }
 
+    @Test fun recommendationsCarriesTheWholeResponse() {
+        val r = ReadEdge().apply {
+            routes["/v1/recommend"] = """{"recId":"r1","strategy":"trending","variant":"b","fallback":"no_consent",""" +
+                """"personalized":false,"items":[{"id":"x","score":3}],"removed":[{"id":"z","reason":"seen"}]}"""
+        }
+        val c = make(r, Edge())
+        val none = c.recommendations(RecommendRequest(slot = "home"))
+        assertTrue(none.items.isEmpty() && r.calls.isEmpty()) // no consent: nothing sent
+        assertEquals("no_consent", none.fallback)
+        assertEquals(false, none.personalized)
+        c.setConsent(Consent.GRANTED)
+        val out = c.recommendations(RecommendRequest(slot = "home"))
+        assertEquals("r1", out.recId)
+        assertEquals("trending", out.strategy)
+        assertEquals("b", out.variant)
+        assertEquals("no_consent", out.fallback)
+        assertEquals(false, out.personalized)
+        assertEquals(listOf("x"), out.items.map { it.id })
+        assertEquals(listOf(RemovedItem("z", "seen")), out.removed)
+        assertEquals("r1", c.recommend(RecommendRequest(slot = "home")).recId) // the earlier name
+    }
+
     @Test fun personalizationSurvivesRestartAndRevokePurges() {
         val r = ReadEdge(); val e = Edge(); val d = tmp()
         make(r, e, d).apply { setConsent(Consent.GRANTED); setPersonalization(true) }

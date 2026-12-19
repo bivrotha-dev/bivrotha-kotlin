@@ -75,7 +75,7 @@ class LookalikeTest {
             val bv = Bivrotha("pk", Files.createTempDirectory("bvr").toFile(), "https://e",
                 transport = { _, _ -> 200 }, reader = r)
             bv.setConsent(Consent.GRANTED)
-            val out = bv.recommend(RecommendRequest(catalog = call["catalog"] as String?,
+            val out = bv.recommendations(RecommendRequest(catalog = call["catalog"] as String?,
                 candidates = call["candidates"] as List<Map<String, Any?>>?, limit = (call["limit"] as Number?)?.toInt()))
             // subject is the SDK's own (consent-gated); the rest of the body passes through
             val wantBody = want["body"] as Map<*, *>
@@ -84,6 +84,10 @@ class LookalikeTest {
             assertEquals((result["removed"] as List<Map<*, *>>).map { RemovedItem(it["id"] as String, it["reason"] as String) },
                 out.removed, name)
             assertEquals(result["recId"], out.recId, name)
+            assertEquals(result["strategy"], out.strategy, name)
+            assertEquals(result["variant"], out.variant, name)
+            assertEquals(result["fallback"], out.fallback, name)
+            assertEquals(result["personalized"], out.personalized, name)
         }
     }
 }

@@ -130,6 +130,10 @@ data class Recommendations(
     val items: List<RecItem>,
     /** Re-rank mode: candidates you sent that were left out, and why (seen, viewed, purchased, ...). */
     val removed: List<RemovedItem> = emptyList(),
+    /** The experiment arm that produced the list, when the slot runs an experiment. */
+    val variant: String? = null,
+    /** False when the list was built without the person's profile (no consent, or no signal). */
+    val personalized: Boolean? = null,
 )
 
 data class RemovedItem(val id: String, val reason: String)
@@ -177,7 +181,9 @@ internal fun parseRecommendations(body: String): Recommendations {
         val r = it as? Map<*, *> ?: return@mapNotNull null
         RemovedItem(r["id"] as? String ?: return@mapNotNull null, r["reason"] as? String ?: "")
     }
-    return Recommendations(str("recId"), str("strategy"), str("fallback"), items, removed)
+    return Recommendations(
+        str("recId"), str("strategy"), str("fallback"), items, removed, str("variant"), m["personalized"] as? Boolean,
+    )
 }
 
 /** JSON for nested maps and lists (request bodies); event attributes stay flat. */
@@ -478,9 +484,11 @@ class Bivrotha(
      * is empty; with consent but no personalization the subject is left out, so the edge answers
      * non-personally (trending, then popular).
      */
-    fun recommend(q: RecommendRequest): Recommendations {
+    fun recommendations(q: RecommendRequest): Recommendations {
         val subject = synchronized(this) {
-            if (status != Consent.GRANTED) return Recommendations(null, null, "no_consent", emptyList())
+            if (status != Consent.GRANTED) {
+                return Recommendations(null, null, "no_consent", emptyList(), personalized = false)
+            }
             if (personalizationOn) subjectId else null
         }
         val (code, body) = reader.send("$endpoint${Routes.RECOMMEND}?k=$k", deepJson(q.body(subject)))
@@ -488,10 +496,17 @@ class Bivrotha(
         return parseRecommendations(body)
     }
 
-    /** Re-ranks candidate item ids for this user (`candidateIds` mode); empty without personalization. */
+    /** The same call as [recommendations], under its earlier name. */
+    fun recommend(q: RecommendRequest): Recommendations = recommendations(q)
+
+    /**
+     * Re-ranks candidate item ids for this user (`candidateIds` mode); empty without personalization.
+     * Returns `recommendations(...).items`: use [recommendations] for `recId`, `strategy`, `variant`,
+     * `fallback`, `personalized` and `removed`.
+     */
     fun recommend(candidateIds: List<String>, limit: Int = 6): List<RecItem> {
         if (synchronized(this) { !canPersonalize() }) return emptyList()
-        return recommend(RecommendRequest(candidateIds = candidateIds, limit = limit)).items
+        return recommendations(RecommendRequest(candidateIds = candidateIds, limit = limit)).items
     }
 
     /**
