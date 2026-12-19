@@ -218,6 +218,14 @@ class Bivrotha(
     val maxAccountsPerDevice: Int = 3,
     private val requester: Requester = defaultRequester,
 ) {
+    init {
+        // Credential kind by prefix (DX-11): never print the key.
+        if (propertyKey.startsWith("bvk_") || propertyKey.startsWith("bvpat_"))
+            throw BivrothaException(0, "secret_key_in_client")
+        if (!propertyKey.startsWith("bvp_"))
+            java.util.logging.Logger.getLogger("bivrotha").warning("propertyKey should start with bvp_")
+    }
+
     private val endpoint = endpoint.trimEnd('/')
     private val queueFile get() = File(dir, "bvr_q.jsonl")
     private val idFile get() = File(dir, "bvr_aid")
@@ -454,7 +462,7 @@ class Bivrotha(
     @Synchronized
     fun refreshFlags() { flagDoc = null }
 
-    /** Profile features matching any glob (e.g. "interest.*"); empty without personalization consent. */
+    /** Profile features matching any glob (e.g. "affinity:*"); empty without personalization consent. */
     fun features(patterns: List<String>): Map<String, Double> {
         val sid = synchronized(this) { if (!canPersonalize()) return emptyMap(); subjectId }
         val path = URLEncoder.encode(sid, "UTF-8").replace("+", "%20")
@@ -739,7 +747,7 @@ object Flags {
         return split(f.rolloutPct ?: 100.0)
     }
 
-    /** 'interest.*' style glob: '*' matches any run of characters. */
+    /** 'affinity:*' style glob: '*' matches any run of characters. */
     fun globMatch(pattern: String, s: String): Boolean =
         Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) }).matches(s)
 }

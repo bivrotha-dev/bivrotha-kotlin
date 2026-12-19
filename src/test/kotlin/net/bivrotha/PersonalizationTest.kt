@@ -55,13 +55,13 @@ class PersonalizationTest {
 
     @Test fun featuresAndRecommend() {
         val r = ReadEdge().apply {
-            routes["/features"] = """{"features":[{"key":"interest.shoes","value":0.7},{"key":"interest.bags"},{"key":"ltv","value":3}]}"""
+            routes["/features"] = """{"features":[{"key":"affinity:commerce.footwear","value":0.7},{"key":"affinity:commerce.bags"},{"key":"ltv","value":3}]}"""
             routes["/v1/recommend"] = """{"items":[{"itemId":"b","score":2},{"itemId":"a"}]}"""
         }
         val c = make(r, Edge())
         c.setConsent(Consent.GRANTED); c.setPersonalization(true); c.identify("acct 1")
-        assertEquals(mapOf("interest.shoes" to 0.7, "interest.bags" to 0.0), c.features(listOf("interest.*")))
-        assertEquals("https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=interest.*", r.calls.last().first)
+        assertEquals(mapOf("affinity:commerce.footwear" to 0.7, "affinity:commerce.bags" to 0.0), c.features(listOf("interest.*")))
+        assertEquals("https://e/v1/profiles/acct%201/features?k=pk&purpose=personalization&keys=affinity%3A*", r.calls.last().first)
         assertEquals(listOf(RecItem("b", 2.0), RecItem("a", 0.0)), c.recommend(listOf("a", "b"), limit = 2))
         val body = parseJson(r.calls.last().second!!) as Map<*, *>
         assertEquals("acct 1", body["subject"])
