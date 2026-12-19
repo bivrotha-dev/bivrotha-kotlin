@@ -32,6 +32,8 @@ object Routes {
     const val CONSENT = "/v1/consent/{subject}"
     const val STATUS = "/v1/status"
     const val EVENT_FATES = "/v1/events/fates"
+    const val LIMITS = "/v1/limits"
+    const val WHOAMI = "/v1/whoami"
     const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
 }
