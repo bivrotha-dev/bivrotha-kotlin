@@ -43,7 +43,7 @@ class LookalikeTest {
                 val e = assertFailsWith<BivrothaException>(name) { run() }
                 assertEquals((typed["status"] as Number).toInt(), e.status, name)
                 assertEquals(typed["code"], e.code, name)
-                assertEquals(listOf(want), seen, name)
+                assertEquals<List<Any?>>(listOf(want), seen, name)
                 continue
             }
             if (c["error"] == true) {
@@ -51,8 +51,8 @@ class LookalikeTest {
                 assertTrue(seen.isEmpty(), name)
                 continue
             }
-            assertEquals(c["result"], run(), name)
-            assertEquals(listOf(want), seen, name)
+            assertEquals<Any?>(c["result"], run(), name)
+            assertEquals<List<Any?>>(listOf(want), seen, name)
         }
     }
 
