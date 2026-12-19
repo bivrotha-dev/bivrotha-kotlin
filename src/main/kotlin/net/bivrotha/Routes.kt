@@ -36,11 +36,15 @@ object Routes {
     const val STATUS = "/v1/status"
     const val EVENT_FATES = "/v1/events/fates"
     const val RULES = "/v1/rules"
+    const val LIMITS = "/v1/limits"
     const val ALIAS_BATCH = "/v1/alias/batch"
+    const val PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
     const val WHOAMI = "/v1/whoami"
     const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
     const val CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
+    const val HANDOFF_ISSUE = "/v1/handoff/issue"
+    const val HANDOFF_REDEEM = "/v1/handoff/redeem"
 }
 
 /** Regional edge base URLs, by `region` option value. */
