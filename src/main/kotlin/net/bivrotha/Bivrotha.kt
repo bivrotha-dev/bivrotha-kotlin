@@ -170,6 +170,8 @@ data class Flag(
     val environments: List<String> = emptyList(),
     val startAt: String? = null,
     val endAt: String? = null,
+    /** AJ-83: raised each time an experiment on the flag starts or resumes; part of the exposure memory's key. */
+    val epoch: Long = 0,
 )
 
 /** [exposure] is true only for a random assignment: one `$exposure` event is due. */
@@ -763,7 +765,7 @@ class Bivrotha(
         val subject = subjectId
         val ctx = FlagContext(subject, true, segments, traits, flagEnv, System.currentTimeMillis())
         val d = Flags.evaluate(flag, ctx)
-        if (d.exposure && exposed.add("$key\u0000${d.variant}\u0000$subject")) {
+        if (d.exposure && exposed.add("$key\u0000${d.variant}\u0000$subject\u0000${flag.epoch}")) {
             track("\$exposure", mapOf("flag" to key, "variant" to d.variant))
         }
         return d
@@ -1306,6 +1308,7 @@ internal fun parseFlagList(raw: Any?): Map<String, Flag> =
             environments = (m["environments"] as? List<*>).orEmpty().filterIsInstance<String>(),
             startAt = m["start_at"] as? String,
             endAt = m["end_at"] as? String,
+            epoch = (m["epoch"] as? Double)?.toLong() ?: 0L,
         )
     }.associateBy { it.key }
 
