@@ -46,6 +46,7 @@ object Routes {
     const val WHOAMI = "/v1/whoami"
     const val PROFILE_WEARERS = "/v1/profiles/{subject}/wearers"
     const val PROFILE_WEARER = "/v1/profiles/{subject}/wearers/{wearer}"
+    const val PROFILE_NEXT_QUESTIONS = "/v1/profiles/{subject}/next-questions"
     const val PROFILE_FIXTURES = "/v1/profiles/fixtures"
     const val PROFILE_WHY_NOT = "/v1/profiles/{subject}/why-not"
     const val RECOMMEND_BATCH = "/v1/recommend/batch"
