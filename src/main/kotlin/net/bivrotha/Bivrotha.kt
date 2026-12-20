@@ -252,12 +252,14 @@ data class RecommendRequest(
     val cursor: String? = null,
     /** Blend 2 to 5 strategies into one list (RC-58), interleaved by `share`. Not with [strategy], [candidateIds] or [candidates]. The answer's strategy is `mix`. */
     val mix: List<RecommendMixEntry>? = null,
+    /** Paid candidates placed at fixed positions among the organic items (RC-69): `{candidates: [{id, bid}], positions, minRelevance, max}`. Placed items answer `sponsored: true` and reason `sponsored`; always show the Sponsored label. */
+    val sponsored: Map<String, Any?>? = null,
 ) {
     internal fun body(subject: String?): Map<String, Any?> = linkedMapOf<String, Any?>(
         "subject" to subject, "slot" to slot, "catalog" to catalog, "strategy" to strategy,
         "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "candidates" to candidates, "seenIds" to seenIds,
         "filters" to filters, "rules" to rules, "limit" to limit, "purpose" to purpose, "fields" to fields,
-        "paging" to paging, "cursor" to cursor, "mix" to mix?.map { it.body() },
+        "paging" to paging, "cursor" to cursor, "mix" to mix?.map { it.body() }, "sponsored" to sponsored,
     ).filterValues { it != null }
 }
 
