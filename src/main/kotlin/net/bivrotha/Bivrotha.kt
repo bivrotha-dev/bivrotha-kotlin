@@ -306,6 +306,12 @@ class Bivrotha(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Write proof (EV-23): returns the visitor token your backend minted for this anonymous id, or null. */
     private val visitorTokenProvider: ((String) -> String?)? = null,
+    /**
+     * App life-cycle events the SDK sends itself (EV-48): on Android, when `androidx.lifecycle:lifecycle-process`
+     * is on the classpath, `app_installed` / `app_updated`, `app_opened` (cold, then on every return to
+     * the foreground) and `app_backgrounded`. False leaves them to [AppLifecycle] and the manual calls.
+     */
+    val autoLifecycle: Boolean = true,
 ) {
     init {
         // Credential kind by prefix (DX-11): never print the key.
@@ -353,6 +359,16 @@ class Bivrotha(
     private var sidAt = 0L
     private var remoteSessionSeconds: Int? = null
     private var campaign: Map<String, String>? = null
+    private var pendingVersion: Pair<String, String>? = null
+    private val verFile get() = File(dir, "bvr_ver")
+    private var coldOpened = false
+    private var autoLife: AppLifecycle? = null
+
+    /** True once, for the first foreground of this client: the cold `app_opened`. */
+    @Synchronized internal fun takeCold(): Boolean { val c = !coldOpened; coldOpened = true; return c }
+
+    /** A client has one wiring: the app's own [AppLifecycle] switches the automatic one off. */
+    internal fun supersedeAuto(l: AppLifecycle) { if (l !== autoLife) autoLife?.off = true }
 
     val consent: Consent @Synchronized get() = status
     val personalization: Boolean @Synchronized get() = personalizationOn
@@ -370,6 +386,7 @@ class Bivrotha(
             if (pzFile.exists()) personalizationOn = true
             save(load() + mem)
             mem.clear()
+            storeVersion()
             flush()
         } else if (s != Consent.GRANTED && was == Consent.GRANTED) {
             mem.clear()
@@ -379,6 +396,8 @@ class Bivrotha(
             idFile.delete()
             pzFile.delete()
             accFile.delete()
+            verFile.delete()
+            pendingVersion = null
             // revoke notice carries no profile data and is never stored
             runCatching { post(listOf(make("consent.revoke", emptyMap()))) }
         }
@@ -424,6 +443,87 @@ class Bivrotha(
         (data["step"] as? String)?.let { a["step"] = it }
         track("push_opened", a)
         return true
+    }
+
+    /** The notification's data map in the shapes the push libraries hand over: the first map that holds `bivrotha_message_id`. */
+    private fun pushData(p: Any?): Map<*, *>? {
+        val queue = arrayListOf<Any?>(p)
+        var i = 0
+        while (i < queue.size && i < 8) {
+            val m = queue[i++] as? Map<*, *> ?: continue
+            if (m["bivrotha_message_id"] is String) return m
+            for (k in listOf("data", "userInfo", "response", "notification", "request", "content")) queue.add(m[k])
+        }
+        return null
+    }
+
+    private fun pushAttrs(d: Map<*, *>): MutableMap<String, Any?> {
+        val a = mutableMapOf<String, Any?>("message_id" to d["bivrotha_message_id"])
+        for (k in listOf("campaign_id", "journey_id")) (d[k] as? String)?.takeIf { it.isNotEmpty() }?.let { a[k] = it }
+        return a
+    }
+
+    /**
+     * Reports that a notification reached the device: `push_received` with the message, campaign and
+     * journey ids Bivrotha put in its data (`channel: "push"`). Pass the FCM `RemoteMessage.data` map
+     * (or a map holding it). Returns false, sending nothing, for a notification Bivrotha did not send.
+     */
+    fun pushReceived(payload: Any?): Boolean {
+        val d = pushData(payload) ?: return false
+        track("push_received", pushAttrs(d) + mapOf("channel" to "push"))
+        return true
+    }
+
+    /**
+     * Reports that the person opened the app from a notification: `push_opened` with the message,
+     * campaign and journey ids (and [action] when one of its buttons was pressed), then `app_opened`
+     * with `from: "push"`. Returns false, sending nothing, for a notification Bivrotha did not send.
+     */
+    @Synchronized
+    fun pushOpened(payload: Any?, action: String? = null): Boolean {
+        val d = pushData(payload) ?: return false
+        val a = pushAttrs(d)
+        if (!action.isNullOrEmpty()) a["action"] = action
+        track("push_opened", a)
+        track("app_opened", mapOf("from" to "push"))
+        return true
+    }
+
+    /**
+     * First start of this install -> `app_installed`; a different version or build than the last
+     * start -> `app_updated {previous_version, previous_build}`. The version and build default to
+     * [host] and are kept in [dir] once consent is granted (until then in memory). Returns
+     * "installed", "updated" or null.
+     */
+    @Synchronized
+    fun trackInstallOrUpdate(version: String? = host.appVersion, build: String? = host.appBuild): String? {
+        val ver = version.orEmpty()
+        val bld = build.orEmpty()
+        if (ver.isEmpty() && bld.isEmpty()) return null // nothing to compare: say nothing
+        val last = runCatching { verFile.readText().split("\n") }.getOrNull()
+        var sent: String? = null
+        if (last == null) {
+            track("app_installed")
+            sent = "installed"
+        } else if (last.getOrElse(0) { "" } != ver || last.getOrElse(1) { "" } != bld) {
+            val a = linkedMapOf<String, Any?>()
+            last.getOrNull(0)?.takeIf { it.isNotEmpty() }?.let { a["previous_version"] = it }
+            last.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { a["previous_build"] = it }
+            track("app_updated", a)
+            sent = "updated"
+        }
+        pendingVersion = ver to bld
+        storeVersion()
+        return sent
+    }
+
+    /** Writes the version seen at start once consent is granted. */
+    private fun storeVersion() {
+        val p = pendingVersion ?: return
+        if (status != Consent.GRANTED) return
+        pendingVersion = null
+        dir.mkdirs()
+        verFile.writeText(p.first + "\n" + p.second)
     }
 
     /** Tracks `deep_link_opened` with utm_* attribution (pass intent.data); the rest of the query is never sent. */
@@ -881,6 +981,35 @@ class Bivrotha(
             """"attributes":${obj(attrs)},"provenance":{"sdk":"bivrotha-kotlin","sdkVersion":"$SDK_VERSION"}""" +
             // DX-107: the event's own value wins over the app's; an invalid one is not sent
             (tp?.let { ""","traceparent":${js(it)}""" } ?: "") + "}"
+    }
+
+    /**
+     * The automatic wiring (EV-48). androidx.lifecycle is reached by reflection, so this module keeps
+     * zero dependencies: when `ProcessLifecycleOwner` is present, install/update detection runs and an
+     * [AppLifecycle] is registered on the process lifecycle (on the main thread). Without it (a plain
+     * JVM, or an app that does not use lifecycle-process) nothing happens and [AppLifecycle] stays manual.
+     */
+    init {
+        if (autoLifecycle) runCatching {
+            val owner = Class.forName("androidx.lifecycle.ProcessLifecycleOwner")
+            val observer = Class.forName("androidx.lifecycle.DefaultLifecycleObserver")
+            trackInstallOrUpdate()
+            val life = AppLifecycle(this)
+            autoLife = life
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(observer.classLoader, arrayOf(observer)) { _, m, _ ->
+                when (m.name) { "onStart" -> life.onForeground(); "onStop" -> life.onBackground() }
+                null
+            }
+            val register = Runnable {
+                runCatching {
+                    val lifecycle = owner.getMethod("get").invoke(null).let { it.javaClass.getMethod("getLifecycle").invoke(it) }
+                    lifecycle.javaClass.getMethod("addObserver", Class.forName("androidx.lifecycle.LifecycleObserver")).invoke(lifecycle, proxy)
+                }
+            }
+            val looper = Class.forName("android.os.Looper").getMethod("getMainLooper").invoke(null)
+            val handler = Class.forName("android.os.Handler").getConstructor(Class.forName("android.os.Looper")).newInstance(looper)
+            handler.javaClass.getMethod("post", Runnable::class.java).invoke(handler, register)
+        }
     }
 }
 

@@ -61,12 +61,15 @@ data class HostInfo(
                 surface = "android", osName = "Android", osVersion = release,
                 deviceModel = str(build, "MODEL"), deviceManufacturer = str(build, "MANUFACTURER"), deviceType = "mobile",
             )
-            if (context == null) return h
+            // no Context given: the running Application, so the app's version and build are known without one
+            val ctxApp = context ?: runCatching {
+                Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null)
+            }.getOrNull() ?: return h
             runCatching {
                 val ctx = Class.forName("android.content.Context")
-                val pkg = ctx.getMethod("getPackageName").invoke(context) as String
+                val pkg = ctx.getMethod("getPackageName").invoke(ctxApp) as String
                 h = h.copy(appNamespace = pkg)
-                val pm = ctx.getMethod("getPackageManager").invoke(context)
+                val pm = ctx.getMethod("getPackageManager").invoke(ctxApp)
                 val info = pm.javaClass.getMethod("getPackageInfo", String::class.java, Int::class.javaPrimitiveType).invoke(pm, pkg, 0)
                 h = h.copy(
                     appVersion = info.javaClass.getField("versionName").get(info) as? String,
@@ -75,12 +78,12 @@ data class HostInfo(
                 )
                 val installer = runCatching { pm.javaClass.getMethod("getInstallerPackageName", String::class.java).invoke(pm, pkg) as? String }.getOrNull()
                 h = h.copy(installSource = when (installer) { null -> "sideload"; "com.android.vending" -> "store"; else -> installer })
-                val label = ctx.getMethod("getApplicationInfo").invoke(context)
+                val label = ctx.getMethod("getApplicationInfo").invoke(ctxApp)
                 val name = pm.javaClass.getMethod("getApplicationLabel", label.javaClass).invoke(pm, label)
                 h = h.copy(appName = name?.toString())
             }
             runCatching {
-                val res = Class.forName("android.content.Context").getMethod("getResources").invoke(context)
+                val res = Class.forName("android.content.Context").getMethod("getResources").invoke(ctxApp)
                 val dm = res.javaClass.getMethod("getDisplayMetrics").invoke(res)
                 h = h.copy(
                     screenWidth = dm.javaClass.getField("widthPixels").getInt(dm),

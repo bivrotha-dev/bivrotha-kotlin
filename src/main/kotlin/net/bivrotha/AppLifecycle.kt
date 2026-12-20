@@ -12,22 +12,27 @@ package net.bivrotha
  *     override fun onStop(owner: LifecycleOwner) = life.onBackground()
  * })
  * ```
+ *
+ * With `lifecycle-process` on the classpath [Bivrotha] does this itself (option `autoLifecycle`);
+ * creating an [AppLifecycle] yourself switches the automatic one off, and the cold `app_opened` is
+ * sent once per client either way.
  */
 class AppLifecycle(private val client: Bivrotha) {
-    private var started = false
     private var foreground = false
+    @Volatile internal var off = false
+
+    init { client.supersedeAuto(this) }
 
     @Synchronized
     fun onForeground() {
-        if (foreground) return
+        if (off || foreground) return
         foreground = true
-        client.appOpened(cold = !started)
-        started = true
+        client.appOpened(cold = client.takeCold())
     }
 
     @Synchronized
     fun onBackground() {
-        if (!foreground) return
+        if (off || !foreground) return
         foreground = false
         client.appBackgrounded()
     }

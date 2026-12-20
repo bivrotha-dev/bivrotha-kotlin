@@ -38,6 +38,19 @@ val recs = bvr.recommend(RecommendRequest(slot = "home", strategy = "for_you"))
 
 ### Lifecycle, groups and the kill switch
 
+With `androidx.lifecycle:lifecycle-process` in your app and `autoLifecycle` (default true) the client wires
+the process lifecycle itself and sends `app_installed` / `app_updated {previous_version, previous_build}` (from
+`PackageInfo`, kept in `dir` once consent is granted), the cold `app_opened`, a warm one on each foreground and
+`app_backgrounded`; the snippet below is then not needed. `autoLifecycle = false` turns it all off; creating an
+`AppLifecycle` yourself replaces the automatic wiring.
+
+```kotlin
+bvr.pushReceived(remoteMessage.data)                  // push_received
+bvr.pushOpened(intent.extras.toMap(), action = null)  // push_opened, then app_opened {from: "push"}
+```
+
+Both return false and send nothing for a notification Bivrotha did not send.
+
 ```kotlin
 val life = AppLifecycle(bvr) // app_opened (cold, then each foreground) / app_backgrounded + flush
 ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
