@@ -50,6 +50,8 @@ object Routes {
     const val REFUNDS = "/v1/refunds"
     const val REFUND = "/v1/refunds/{id}"
     const val PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
+    const val CATALOG_AVAILABILITY = "/v1/catalogs/availability"
+    const val CATALOG_SIGNALS = "/v1/catalogs/signals"
     const val EMBED_TOKENS = "/v1/embed-tokens"
     const val WHOAMI = "/v1/whoami"
     const val PROFILE_WEARERS = "/v1/profiles/{subject}/wearers"
