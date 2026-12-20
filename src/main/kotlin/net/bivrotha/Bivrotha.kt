@@ -254,12 +254,15 @@ data class RecommendRequest(
     val mix: List<RecommendMixEntry>? = null,
     /** Paid candidates placed at fixed positions among the organic items (RC-69): `{candidates: [{id, bid}], positions, minRelevance, max}`. Placed items answer `sponsored: true` and reason `sponsored`; always show the Sponsored label. */
     val sponsored: Map<String, Any?>? = null,
+    /** RC-62, `visually_similar`: rank against this instead of the anchor's stored vector: `{space?, values?, text?}`: `values` (exactly the space's dimension) or `text` (a computed space). */
+    val vector: Map<String, Any?>? = null,
 ) {
     internal fun body(subject: String?): Map<String, Any?> = linkedMapOf<String, Any?>(
         "subject" to subject, "slot" to slot, "catalog" to catalog, "strategy" to strategy,
         "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "candidates" to candidates, "seenIds" to seenIds,
         "filters" to filters, "rules" to rules, "limit" to limit, "purpose" to purpose, "fields" to fields,
         "paging" to paging, "cursor" to cursor, "mix" to mix?.map { it.body() }, "sponsored" to sponsored,
+        "vector" to vector,
     ).filterValues { it != null }
 }
 
