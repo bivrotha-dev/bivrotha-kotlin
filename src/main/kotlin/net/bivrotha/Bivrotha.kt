@@ -318,6 +318,7 @@ class Bivrotha(
     private fun visitorHeaders(): Map<String, String> =
         appHeaders() + (visitorToken?.let { mapOf("X-Bivrotha-Visitor" to it) } ?: emptyMap())
     private var screenName: String? = null
+    private var lastPush: Pair<String, String>? = null
     private var flagDoc: Map<String, Flag>? = null
     private var flagEnv: String? = null
     private val exposed = HashSet<String>()
@@ -377,7 +378,28 @@ class Bivrotha(
     }
 
     /** Records the FCM registration token so journeys can reach this install; sent only after consent. */
-    fun setPushToken(token: String, provider: String = "fcm") = track("\$push_token", mapOf("provider" to provider, "token" to token))
+    @Synchronized
+    fun setPushToken(token: String, provider: String = "fcm") {
+        lastPush = token to provider
+        track("\$push_token", mapOf("provider" to provider, "token" to token))
+    }
+
+    /** Switches the token last given to [setPushToken] off (false) or on (true); the token is kept. Nothing is sent before a token was registered. */
+    @Synchronized
+    fun setPushSubscribed(subscribed: Boolean) {
+        val (token, provider) = lastPush ?: return
+        track("\$push_token", mapOf("provider" to provider, "token" to token, "subscribed" to subscribed))
+    }
+
+    /** Reports `push_opened` from the notification's data map (the keys Bivrotha put there). Returns false, sending nothing, for a notification Bivrotha did not send. */
+    fun trackPushOpened(data: Map<String, Any?>): Boolean {
+        val id = data["bivrotha_message_id"] as? String ?: return false
+        val a = mutableMapOf<String, Any?>("message_id" to id)
+        (data["journey_id"] as? String)?.let { a["journey_id"] = it }
+        (data["step"] as? String)?.let { a["step"] = it }
+        track("push_opened", a)
+        return true
+    }
 
     /** Tracks `deep_link_opened` with utm_* attribution (pass intent.data); the rest of the query is never sent. */
     @Synchronized
