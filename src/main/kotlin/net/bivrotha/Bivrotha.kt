@@ -1211,8 +1211,8 @@ object Flags {
             else -> null
         }
         when (c.op) {
-            "exists" -> return actual != null
-            "not_exists" -> return actual == null
+            "exists", "known" -> return actual != null
+            "not_exists", "unknown" -> return actual == null
             "not_in", "neq" -> return actual == null || !anyIn(actual)
         }
         if (actual == null) return false
