@@ -534,7 +534,7 @@ class Bivrotha(
         while (i < queue.size && i < 8) {
             val m = queue[i++] as? Map<*, *> ?: continue
             if (m["bivrotha_message_id"] is String) return m
-            for (k in listOf("data", "userInfo", "response", "notification", "request", "content")) queue.add(m[k])
+            for (k in listOf("data", "userInfo", "response", "notification", "request", "content")) m[k]?.let { queue.add(it) }
         }
         return null
     }
