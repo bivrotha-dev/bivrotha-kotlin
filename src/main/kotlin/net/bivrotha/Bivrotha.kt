@@ -144,7 +144,13 @@ data class FlagContext(
     /** Unix ms for the schedule check; null skips it. */
     val now: Long? = null,
 )
-data class RecReason(val code: String?, val text: String?, val itemId: String?)
+data class RecReason(
+    val code: String?,
+    val text: String?,
+    val itemId: String?,
+    /** The followed owner behind a `followed_owner` reason. */
+    val owner: String? = null,
+)
 data class RecItem(
     val id: String,
     val score: Double,
@@ -202,7 +208,7 @@ internal fun parseRecommendations(body: String): Recommendations {
         val r = i["reason"] as? Map<*, *>
         RecItem(
             id, (i["score"] as? Double) ?: 0.0, // protojson omits zero doubles
-            r?.let { RecReason(it["code"] as? String, it["text"] as? String, it["itemId"] as? String) },
+            r?.let { RecReason(it["code"] as? String, it["text"] as? String, it["itemId"] as? String, it["owner"] as? String) },
             i.entries.filter { e -> e.key !in setOf("id", "itemId", "score", "reason") }
                 .associate { e -> e.key.toString() to e.value },
         )
