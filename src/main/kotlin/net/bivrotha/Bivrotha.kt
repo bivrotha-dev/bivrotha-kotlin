@@ -175,6 +175,34 @@ data class RecItem(
     val reason: RecReason? = null,
     /** Catalog fields as returned (title, url, image, price, currency, ...). */
     val fields: Map<String, Any?> = emptyMap(),
+    /** Blended answers (RC-58): the component (strategy) that supplied this item. */
+    val strategy: String? = null,
+)
+
+/** One component of a [RecommendRequest.mix]: the shares are relative and normalised to sum to 1. */
+data class RecommendMixEntry(
+    val strategy: String,
+    /** Greater than 0. */
+    val share: Double,
+    /** Anchor item of this component alone. */
+    val itemId: String? = null,
+    /** Anchor items of this component alone (at most 50). */
+    val itemIds: List<String>? = null,
+    /** Segment of this component alone (popular_in_segment). */
+    val segmentId: String? = null,
+) {
+    internal fun body(): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "strategy" to strategy, "share" to share, "itemId" to itemId, "itemIds" to itemIds, "segmentId" to segmentId,
+    ).filterValues { it != null }
+}
+
+/** What one component of a blended answer served. */
+data class RecommendMixServed(
+    val strategy: String,
+    val share: Double,
+    val served: Int,
+    /** Why it served nothing: `no_subject`, `no_consent`, `cold_start`, `unknown_item` ... */
+    val fallback: String? = null,
 )
 
 /** The recommend response. Send [recId] with recommendation_shown / clicked / converted. */
@@ -189,6 +217,10 @@ data class Recommendations(
     val variant: String? = null,
     /** False when the list was built without the person's profile (no consent, or no signal). */
     val personalized: Boolean? = null,
+    /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); null on the last page. */
+    val nextCursor: String? = null,
+    /** Blended answers (RC-58): how many items each component served. */
+    val mix: List<RecommendMixServed>? = null,
 )
 
 data class RemovedItem(val id: String, val reason: String)
@@ -210,11 +242,22 @@ data class RecommendRequest(
     val limit: Int? = null,
     val purpose: String? = null,
     val fields: List<String>? = null,
+    /**
+     * `true` stores the whole ranked list (up to 1000 items) for 30 minutes after its last read and
+     * answers `nextCursor` (RC-50); send it as [cursor] for the next page, or use [Bivrotha.recommendationPages].
+     * Not with [candidateIds], [candidates] or a [mix].
+     */
+    val paging: Boolean? = null,
+    /** The `nextCursor` of an earlier paged answer: the next [limit] items of the same list. Only [limit] and [fields] may accompany it; an expired list answers 410 `cursor_expired`. */
+    val cursor: String? = null,
+    /** Blend 2 to 5 strategies into one list (RC-58), interleaved by `share`. Not with [strategy], [candidateIds] or [candidates]. The answer's strategy is `mix`. */
+    val mix: List<RecommendMixEntry>? = null,
 ) {
     internal fun body(subject: String?): Map<String, Any?> = linkedMapOf<String, Any?>(
         "subject" to subject, "slot" to slot, "catalog" to catalog, "strategy" to strategy,
         "itemId" to itemId, "segmentId" to segmentId, "candidateIds" to candidateIds, "candidates" to candidates, "seenIds" to seenIds,
         "filters" to filters, "rules" to rules, "limit" to limit, "purpose" to purpose, "fields" to fields,
+        "paging" to paging, "cursor" to cursor, "mix" to mix?.map { it.body() },
     ).filterValues { it != null }
 }
 
@@ -227,8 +270,9 @@ internal fun parseRecommendations(body: String): Recommendations {
         RecItem(
             id, (i["score"] as? Double) ?: 0.0, // protojson omits zero doubles
             r?.let { RecReason(it["code"] as? String, it["text"] as? String, it["itemId"] as? String, it["owner"] as? String) },
-            i.entries.filter { e -> e.key !in setOf("id", "itemId", "score", "reason") }
+            i.entries.filter { e -> e.key !in setOf("id", "itemId", "score", "reason", "strategy") }
                 .associate { e -> e.key.toString() to e.value },
+            i["strategy"] as? String,
         )
     }
     val str = { k: String -> m[k] as? String }
@@ -236,8 +280,16 @@ internal fun parseRecommendations(body: String): Recommendations {
         val r = it as? Map<*, *> ?: return@mapNotNull null
         RemovedItem(r["id"] as? String ?: return@mapNotNull null, r["reason"] as? String ?: "")
     }
+    val mix = (m["mix"] as? List<*>)?.mapNotNull {
+        val c = it as? Map<*, *> ?: return@mapNotNull null
+        RecommendMixServed(
+            c["strategy"] as? String ?: return@mapNotNull null, (c["share"] as? Number)?.toDouble() ?: 0.0,
+            (c["served"] as? Number)?.toInt() ?: 0, c["fallback"] as? String,
+        )
+    }
     return Recommendations(
         str("recId"), str("strategy"), str("fallback"), items, removed, str("variant"), m["personalized"] as? Boolean,
+        str("nextCursor"), mix,
     )
 }
 
@@ -743,11 +795,27 @@ class Bivrotha(
             if (status != Consent.GRANTED) {
                 return Recommendations(null, null, "no_consent", emptyList(), personalized = false)
             }
-            if (personalizationOn) subjectId else null
+            // a cursor continues its list: the person is the one it was issued for
+            if (personalizationOn && q.cursor == null) subjectId else null
         }
         val (code, body) = reader.send("$endpoint${Routes.RECOMMEND}?k=$k", deepJson(q.body(subject)), appHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         return parseRecommendations(body)
+    }
+
+    /**
+     * Pages through one ranked list (RC-50): sends [q] with `paging = true`, then each page's `nextCursor`
+     * (with `limit` and `fields`), and yields every page until the last. `limit` (1 to 100) is the page
+     * size, so a list reaches up to 1000 items. Lazy: a page is fetched when the sequence asks for it.
+     */
+    fun recommendationPages(q: RecommendRequest = RecommendRequest()): Sequence<Recommendations> = sequence {
+        var page = recommendations(q.copy(paging = true, cursor = null))
+        yield(page)
+        while (true) {
+            val next = page.nextCursor ?: break
+            page = recommendations(RecommendRequest(cursor = next, limit = q.limit, fields = q.fields))
+            yield(page)
+        }
     }
 
     /** The same call as [recommendations], under its earlier name. */

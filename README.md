@@ -33,6 +33,9 @@ val interests = bvr.features(listOf("affinity:*", "intent"))
 val ranked = bvr.recommend(listOf("l_1", "l_2"), limit = 2)
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 val recs = bvr.recommend(RecommendRequest(slot = "home", strategy = "for_you"))
+// One list in pages (up to 1000 items), or 2 to 5 strategies blended; item.strategy names the component:
+for (page in bvr.recommendationPages(RecommendRequest(slot = "grid", limit = 20))) render(page.items)
+bvr.recommend(RecommendRequest(slot = "home", mix = listOf(RecommendMixEntry("for_you", 3.0), RecommendMixEntry("newest", 1.0))))
 // recs.recId goes on recommendation_shown / clicked; items carry id, score, reason, fields
 ```
 
