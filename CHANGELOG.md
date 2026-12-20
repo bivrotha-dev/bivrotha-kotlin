@@ -4,6 +4,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Fixed
+
+- The campaign of the link that opened the app (`openUrl`) is kept in the context of the first session; it was cleared as the session was created.
+
 ### Added
 
 - `Units.of(amount, unit)` (EV-54, F-P21): the `{amount, unit}` value of a schema field of type units (points, credits, tokens), beside `Money`; the unit is upper-cased and the amount is a decimal string the edge rounds to the unit's registered decimals.

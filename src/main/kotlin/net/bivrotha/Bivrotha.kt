@@ -1050,7 +1050,7 @@ class Bivrotha(
         val timeout = remoteSessionSeconds?.let { it * 1000L } ?: sessionTimeoutMs
         val cur = sid
         val id = if (cur == null || now - sidAt > timeout) {
-            campaign = null // a new session starts a new landing
+            if (cur != null) campaign = null // a rolled session starts a new landing; the first one keeps the link that opened it
             uuidv7(now).also { sid = it }
         } else cur
         sidAt = now

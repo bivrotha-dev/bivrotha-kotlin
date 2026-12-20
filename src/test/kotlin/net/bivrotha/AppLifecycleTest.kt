@@ -10,13 +10,13 @@ import kotlin.test.assertTrue
 
 /**
  * EV-48: install and update detection, the life-cycle events and the push receipts, driven by the
- * `appLifecycle` and `pushReceipts` sections of sdk/conformance.d/ev-p17.json.
+ * `appLifecycle` and `pushReceipts` sections of sdk/conformance.json (from sdk/conformance.d/ev-p17.json).
  */
 class AppLifecycleTest {
     private fun tmp(): File = Files.createTempDirectory("bvr").toFile().also { it.deleteRecursively() }
 
     private fun cases(name: String): List<Map<*, *>> =
-        ((parseJson(File("../conformance.d/ev-p17.json").readText()) as Map<*, *>)[name] as Map<*, *>)["cases"]
+        ((parseJson(File("../conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>)["cases"]
             .let { it as List<*> }.map { it as Map<*, *> }
 
     private val kept = setOf("cold", "from", "previous_version", "previous_build", "link", "utm_source", "utm_medium",
