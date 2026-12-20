@@ -37,6 +37,7 @@ object Routes {
     const val EVENT_FATES = "/v1/events/fates"
     const val RULES = "/v1/rules"
     const val LIMITS = "/v1/limits"
+    const val TRAITS_BATCH = "/v1/traits/batch"
     const val ALIAS_BATCH = "/v1/alias/batch"
     const val PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
     const val WHOAMI = "/v1/whoami"
