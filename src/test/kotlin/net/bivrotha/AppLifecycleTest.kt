@@ -16,7 +16,7 @@ class AppLifecycleTest {
     private fun tmp(): File = Files.createTempDirectory("bvr").toFile().also { it.deleteRecursively() }
 
     private fun cases(name: String): List<Map<*, *>> =
-        ((parseJson(File("../conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>)["cases"]
+        ((parseJson(File("testdata/conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>)["cases"]
             .let { it as List<*> }.map { it as Map<*, *> }
 
     private val kept = setOf("cold", "from", "previous_version", "previous_build", "link", "utm_source", "utm_medium",

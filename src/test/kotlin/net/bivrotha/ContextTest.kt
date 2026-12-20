@@ -14,7 +14,7 @@ class ContextTest {
     private fun tmp(): File = Files.createTempDirectory("bvr").toFile().also { it.deleteRecursively() }
 
     private fun section(name: String): Map<*, *> =
-        (parseJson(File("../conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>
+        (parseJson(File("testdata/conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>
 
     private fun ran(c: Map<*, *>) = (c["sdks"] as List<*>?)?.contains("kotlin") != false
 
