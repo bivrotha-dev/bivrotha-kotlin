@@ -35,6 +35,8 @@ object Routes {
     const val APP_CHALLENGE = "/v1/app-tokens/challenge"
     const val APP_TOKENS = "/v1/app-tokens"
     const val CONSENT_SELF = "/v1/consent/self"
+    const val CONSENT_BATCH = "/v1/consent/batch"
+    const val CONSENT_LOOKUP = "/v1/consent/lookup"
     const val STATUS = "/v1/status"
     const val EVENT_FATES = "/v1/events/fates"
     const val RULES = "/v1/rules"
