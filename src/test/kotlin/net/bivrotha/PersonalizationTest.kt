@@ -232,6 +232,34 @@ class PersonalizationTest {
         assertTrue(calls.last().second.endsWith("/v1/profiles/a3/preferences?k=pk"))
     }
 
+    @Test fun setSizesSendsEntriesWithoutUnsetKeys() {
+        val calls = ArrayList<Triple<String, String, String?>>()
+        val req = Requester { m, u, b -> calls.add(Triple(m, u, b)); 200 to """{"values":{}}""" }
+        val c = Bivrotha("pk", tmp(), "https://e", batchSize = 1, transport = Edge(), reader = ReadEdge(), requester = req)
+        c.setConsent(Consent.GRANTED)
+        c.setSizes(listOf(SizeEntry("shoes", "10.5", system = "us", scale = "mens"), SizeEntry("tops", "M")))
+        assertEquals("PUT", calls.last().first)
+        assertEquals(
+            """{"values":{"sizes":[{"domain":"shoes","value":"10.5","system":"us","scale":"mens"},{"domain":"tops","value":"M"}]}}""",
+            calls.last().third,
+        )
+    }
+
+    @Test fun savedSearchesListSaveRemove() {
+        val calls = ArrayList<Triple<String, String, String?>>()
+        val req = Requester { m, u, b -> calls.add(Triple(m, u, b)); 200 to """{"queries":[{"id":"coats"}]}""" }
+        val c = Bivrotha("pk", tmp(), "https://e", batchSize = 1, transport = Edge(), reader = ReadEdge(), requester = req)
+        c.setConsent(Consent.GRANTED)
+        assertEquals("coats", c.savedSearches().first()["id"])
+        assertTrue(calls.last().second.contains("/standing-queries?k="))
+        c.saveSearch("a b", mapOf("query" to "wool coat"))
+        assertEquals("PUT", calls.last().first)
+        assertTrue(calls.last().second.contains("/standing-queries/a%20b?k="))
+        assertEquals("""{"query":"wool coat"}""", calls.last().third)
+        c.removeSearch("a b")
+        assertEquals("DELETE", calls.last().first)
+    }
+
     @Test fun candidatesAndRemoved() {
         val body = RecommendRequest(candidates = listOf(mapOf("id" to "n", "brand" to "Nike", "size" to 10.5))).body("s1")
         assertEquals(listOf(mapOf("id" to "n", "brand" to "Nike", "size" to 10.5)), body["candidates"])

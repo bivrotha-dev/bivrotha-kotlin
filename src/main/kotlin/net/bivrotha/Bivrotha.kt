@@ -120,6 +120,29 @@ class QuotaExceededException(
     val upgradeUrl: String,
 ) : BivrothaException(status, "quota_exceeded", false, retryAfter)
 
+/**
+ * One entry of the `sizes` preference (PF-72): a size in one garment domain. At most 100 entries,
+ * none twice. `domain` is shoes (or footwear), tops, bottoms, dresses or outerwear; `value` is the
+ * size as written in its system (1 to 32 characters); `system` is us, uk, eu, fr, it, jp, au, intl,
+ * alpha, cm, in or mondopoint (without one the catalog's or org's system is assumed); `scale` is
+ * mens, womens, kids or unisex. `width` and `length` are kept, not compared.
+ */
+data class SizeEntry(
+    val domain: String,
+    val value: String,
+    val system: String? = null,
+    val scale: String? = null,
+    val width: String? = null,
+    val length: String? = null,
+) {
+    internal fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>("domain" to domain, "value" to value).also {
+        system?.let { v -> it["system"] = v }
+        scale?.let { v -> it["scale"] = v }
+        width?.let { v -> it["width"] = v }
+        length?.let { v -> it["length"] = v }
+    }
+}
+
 /** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
 data class Variant(val key: String, val weight: Double, val value: Any? = null)
 
@@ -927,6 +950,25 @@ class Bivrotha(
     /** Sets preferences; a null value clears one key. */
     fun setPreferences(values: Map<String, Any?>): Map<*, *>? = prefs("PUT", deepJson(mapOf("values" to values)))
 
+    /** Sets the `sizes` preference: the person's sizes per garment domain and sizing system. */
+    fun setSizes(sizes: List<SizeEntry>): Map<*, *>? = setPreferences(mapOf("sizes" to sizes.map { it.toMap() }))
+
+    /**
+     * The user's saved searches (MK-43): standing queries that alert them to new and back-in-stock
+     * items, oldest first. Empty before consent.
+     */
+    fun savedSearches(): List<Map<*, *>> =
+        (prefs("GET", null, "standing-queries")?.get("queries") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+
+    /** Saves a search (creates or replaces [id]): `catalog`, `query`, `filters`, `alerts` (instant, daily or never); a text or at least one filter. */
+    fun saveSearch(id: String, search: Map<String, Any?>): Map<*, *>? =
+        prefs("PUT", deepJson(search), "standing-queries/${searchId(id)}")
+
+    /** Removes a saved search and the alerts it had not yet sent. */
+    fun removeSearch(id: String): Map<*, *>? = prefs("DELETE", null, "standing-queries/${searchId(id)}")
+
+    private fun searchId(id: String) = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+
     /** Clears every stated preference. */
     fun clearPreferences(): Map<*, *>? = prefs("DELETE", null)
 
@@ -953,10 +995,10 @@ class Bivrotha(
         return ((parseJson(res) as? Map<*, *>)?.get("read") as? Number)?.toInt() ?: 0
     }
 
-    private fun prefs(method: String, body: String?): Map<*, *>? {
+    private fun prefs(method: String, body: String?, tail: String = "preferences"): Map<*, *>? {
         val path = synchronized(this) { if (status != Consent.GRANTED) return null; subjectPath() }
         val (code, res) = requester.request(
-            method, "$endpoint/v1/profiles/$path/preferences?k=$k", body, visitorHeaders())
+            method, "$endpoint/v1/profiles/$path/$tail?k=$k", body, visitorHeaders())
         if (code !in 200..299) throw BivrothaException(code)
         return parseJson(res) as? Map<*, *>
     }
