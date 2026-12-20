@@ -110,6 +110,8 @@ class BivrothaTest {
         for (c in cases.map { it as Map<*, *> }) {
             // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
             if (c["requires"] != null) continue
+            // a case that names `sdks` without kotlin is another SDK's behaviour (react-native's withdrawal route)
+            if ((c["sdks"] as List<*>?)?.contains("kotlin") == false) continue
             val name = c["name"] as String
             val e = Edge().apply { onlyAccepted = true }; val d = tmp()
             val mk = { Bivrotha("pk", d, "https://e", transport = e) }

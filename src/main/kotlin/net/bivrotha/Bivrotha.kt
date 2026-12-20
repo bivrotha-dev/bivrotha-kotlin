@@ -1089,7 +1089,8 @@ class Bivrotha(
         val tp = validTraceparent(perEvent)
             ?: validTraceparent(runCatching { traceparent?.invoke() }.getOrNull())
         val acct = accountId?.let { ""","accountId":${js(it)}""" } ?: ""
-        return """{"eventId":${js(uuidv7())},"eventName":${js(name)},"schemaVersion":1,""" +
+        // no schemaVersion: the edge takes the latest registered schema (EV-56 default, sdk/conformance.json mobile invariants)
+        return """{"eventId":${js(uuidv7())},"eventName":${js(name)},""" +
             """"occurredAt":${js(Instant.now().toString())},"subject":{"propertyIdScoped":${js(anon)}$acct},""" +
             // the edge rejects events without a purpose; events only leave after analytics consent
             """"purposes":["PURPOSE_ANALYTICS"],""" +

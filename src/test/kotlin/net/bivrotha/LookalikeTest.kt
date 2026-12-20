@@ -81,7 +81,8 @@ class LookalikeTest {
             val wantBody = want["body"] as Map<*, *>
             for (k in listOf("catalog", "candidates", "limit")) assertEquals(wantBody[k], sent!![k], "$name: $k")
             val result = c["result"] as Map<*, *>
-            assertEquals((result["removed"] as List<Map<*, *>>).map { RemovedItem(it["id"] as String, it["reason"] as String) },
+            // most cases do not carry `removed`: an answer without it has none
+            assertEquals((result["removed"] as List<Map<*, *>>?).orEmpty().map { RemovedItem(it["id"] as String, it["reason"] as String) },
                 out.removed, name)
             assertEquals(result["recId"], out.recId, name)
             assertEquals(result["strategy"], out.strategy, name)
