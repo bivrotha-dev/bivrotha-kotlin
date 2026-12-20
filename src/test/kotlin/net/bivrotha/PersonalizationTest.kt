@@ -46,6 +46,25 @@ class PersonalizationTest {
         assertEquals(1, e.bodies.count { "\"\$exposure\"" in it })
     }
 
+    // AJ-83: the epoch is part of the exposure memory's key: a raised epoch sends the exposure again
+    @Test fun aRaisedEpochSendsTheExposureAgainAndTheSameEpochDoesNot() {
+        fun doc(epoch: Int) = """{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}],"epoch":$epoch}]}"""
+        val r = ReadEdge().apply { routes["/v1/flags"] = doc(0) }
+        val e = Edge()
+        val c = make(r, e)
+        c.setConsent(Consent.GRANTED); c.setPersonalization(true)
+        fun exposures() = e.bodies.count { "\"\$exposure\"" in it }
+        repeat(2) { c.variant("checkout") }
+        assertEquals(1, exposures())
+        r.routes["/v1/flags"] = doc(1)
+        c.refreshFlags()
+        repeat(2) { c.variant("checkout") }
+        assertEquals(2, exposures())
+        c.refreshFlags()
+        repeat(2) { c.variant("checkout") }
+        assertEquals(2, exposures())
+    }
+
     @Test fun flagReadFailureReturnsFallback() {
         val r = ReadEdge().apply { status = 500 }
         val c = make(r, Edge())
