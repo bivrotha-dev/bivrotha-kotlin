@@ -40,6 +40,8 @@ object Routes {
     const val ALIAS_BATCH = "/v1/alias/batch"
     const val PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
     const val WHOAMI = "/v1/whoami"
+    const val PROFILE_WEARERS = "/v1/profiles/{subject}/wearers"
+    const val PROFILE_WEARER = "/v1/profiles/{subject}/wearers/{wearer}"
     const val PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     const val PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
     const val CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
