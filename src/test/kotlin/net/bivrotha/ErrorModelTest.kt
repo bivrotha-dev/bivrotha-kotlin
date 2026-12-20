@@ -28,6 +28,42 @@ class ErrorModelTest {
         }
     }
 
+    /** OP-45: quota_exceeded exposes its detail, is never retryable, keeps the queue and sends nothing until resetsAt; rate_limited stays retryable. */
+    @Test
+    fun quotaStopKeepsQueue() {
+        val body = """{"error":"quota_exceeded","meter":"accepted_events","scope":"plan","limit":100000,"used":100000,"resetsAt":"2999-01-01T00:00:00Z","upgradeUrl":"https://app.bivrotha.com/billing?orgId=o1"}"""
+        val e = BivrothaException.from(429, body)
+        assertTrue(e is QuotaExceededException)
+        e as QuotaExceededException
+        assertEquals(false, e.retryable)
+        assertEquals("accepted_events", e.meter)
+        assertEquals("plan", e.scope)
+        assertEquals(100000, e.limit)
+        assertEquals(100000, e.used)
+        assertEquals("2999-01-01T00:00:00Z", e.resetsAt)
+        assertEquals("https://app.bivrotha.com/billing?orgId=o1", e.upgradeUrl)
+        // an older server's body names no retryable
+        assertEquals(false, BivrothaException.from(429, """{"error":"quota_exceeded"}""").retryable)
+        assertEquals(true, BivrothaException.from(429, """{"error":"rate_limited"}""").retryable)
+
+        var sends = 0
+        val t = object : Transport {
+            override fun post(url: String, body: String) = send(url, body).status
+            override fun send(url: String, body: String): TransportAnswer {
+                sends++
+                return TransportAnswer(429, body0)
+            }
+            val body0 = body
+        }
+        val c = Bivrotha("pk", Files.createTempDirectory("bvq").toFile(), transport = t)
+        c.setConsent(Consent.GRANTED)
+        c.track("a")
+        c.flush()
+        assertEquals(1, sends)
+        c.flush() // paused until resetsAt: nothing goes out, the event is kept
+        assertEquals(1, sends)
+    }
+
     /** A 503 that says retryable:false is dropped; a retryable 409 stays and its retryAfter holds the next flush. */
     @Test
     fun flushFollowsRetryable() {

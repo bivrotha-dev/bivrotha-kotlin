@@ -81,7 +81,7 @@ val defaultRequester = object : Requester {
 }
 
 /** [code] is the edge's error code when it sent one, e.g. 403 `server_only` (a public key named a known user). */
-class BivrothaException(
+open class BivrothaException(
     val status: Int,
     val code: String? = null,
     /** The body's own answer, else true for 408, 429 and 5xx. */
@@ -96,11 +96,29 @@ class BivrothaException(
             val wait = listOf((obj?.get("retryAfter") as? Number)?.toInt(), retryAfterHeader?.trim()?.toIntOrNull())
                 .firstOrNull { it != null && it > 0 }
             val byStatus = status == 408 || status == 429 || status >= 500
+            if (status == 429 && obj?.get("error") == "quota_exceeded") return QuotaExceededException(
+                status, wait, obj?.get("meter") as? String ?: "", obj?.get("scope") as? String ?: "",
+                (obj?.get("limit") as? Number)?.toInt() ?: 0, (obj?.get("used") as? Number)?.toInt() ?: 0,
+                obj?.get("resetsAt") as? String ?: "", obj?.get("upgradeUrl") as? String ?: "")
             return BivrothaException(
                 status, obj?.get("error") as? String, obj?.get("retryable") as? Boolean ?: byStatus, wait)
         }
     }
 }
+
+/** A 429 `quota_exceeded` (OP-45): the plan's quota is used up until [resetsAt]. Never retryable, whatever an older server's body says. */
+class QuotaExceededException(
+    status: Int,
+    retryAfter: Int?,
+    val meter: String,
+    /** `plan` or `dev_allowance`. */
+    val scope: String,
+    val limit: Int,
+    val used: Int,
+    /** RFC 3339 time the quota is back. */
+    val resetsAt: String,
+    val upgradeUrl: String,
+) : BivrothaException(status, "quota_exceeded", false, retryAfter)
 
 /** [value]: typed payload (String, Double, Boolean, List or Map); null = the variant key. */
 data class Variant(val key: String, val weight: Double, val value: Any? = null)
@@ -299,6 +317,7 @@ class Bivrotha(
     private var remoteCap: Int? = null
     private var status = Consent.UNKNOWN
     private var retryNotBefore = 0L
+    private var quotaWarned = false
     private var personalizationOn = false
     private val mem = ArrayList<String>()
     private var anon = uuidv7()
@@ -502,6 +521,18 @@ class Bivrotha(
             val batch = q.take(batchSize)
             val ans = try { send(batch) } catch (_: Exception) { return }
             if (ans.status !in 200..299) {
+                val quota = BivrothaException.from(ans.status, ans.body, ans.retryAfterHeader) as? QuotaExceededException
+                if (quota != null) {
+                    // OP-45: keep the queue, send nothing until resetsAt (one flush after it goes out)
+                    val at = runCatching { java.time.Instant.parse(quota.resetsAt).toEpochMilli() }.getOrNull()
+                    if (at != null && at > System.currentTimeMillis()) retryNotBefore = at
+                    if (!quotaWarned) {
+                        quotaWarned = true
+                        java.util.logging.Logger.getLogger("bivrotha")
+                            .warning("the plan's quota is used up; events are kept and sending stops until the quota resets")
+                    }
+                    return
+                }
                 // An answer that is not retryable (the body says so; else a 4xx other than 408/429) is permanent: drop it.
                 val err = BivrothaException.from(ans.status, ans.body, ans.retryAfterHeader)
                 // a refusal of the write proof keeps the events for the next flush (EV-23)
