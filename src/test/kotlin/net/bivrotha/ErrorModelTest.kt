@@ -22,7 +22,7 @@ class ErrorModelTest {
                 (c["status"] as Number).toInt(), body,
                 headers.entries.firstOrNull { it.key.toString().lowercase() == "retry-after" }?.value as String?)
             val want = c["expect"] as Map<*, *>
-            want["code"]?.let { assertEquals(it, e.code, name) }
+            want["code"]?.let { assertEquals<Any?>(it, e.code, name) }
             want["retryable"]?.let { assertEquals(it, e.retryable, name) }
             if (want.containsKey("retryAfter")) assertEquals((want["retryAfter"] as Number?)?.toInt(), e.retryAfter, name)
         }
@@ -49,7 +49,7 @@ class ErrorModelTest {
         var sends = 0
         val t = object : Transport {
             override fun post(url: String, body: String) = send(url, body).status
-            override fun send(url: String, body: String): TransportAnswer {
+            override fun send(url: String, body: String, headers: Map<String, String>): TransportAnswer {
                 sends++
                 return TransportAnswer(429, body0)
             }
@@ -72,7 +72,7 @@ class ErrorModelTest {
         var sends = 0
         val t = object : Transport {
             override fun post(url: String, body: String) = send(url, body).status
-            override fun send(url: String, body: String): TransportAnswer {
+            override fun send(url: String, body: String, headers: Map<String, String>): TransportAnswer {
                 sends++
                 return TransportAnswer(status, answer)
             }
