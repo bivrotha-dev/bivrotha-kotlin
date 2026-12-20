@@ -30,6 +30,8 @@ object Routes {
     const val BULK_IMPORT = "/v1/import"
     const val SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     const val CONSENT = "/v1/consent/{subject}"
+    const val AUDIENCE_MEMBER = "/v1/audiences/{id}/members/{subject}"
+    const val AUDIENCE_MEMBERS_CHECK = "/v1/audiences/{id}/members:check"
     const val FLAGS_USAGE = "/v1/flags/usage"
     const val VISITOR_TOKENS_REVOKE = "/v1/visitor-tokens/revoke"
     const val APP_CHALLENGE = "/v1/app-tokens/challenge"
