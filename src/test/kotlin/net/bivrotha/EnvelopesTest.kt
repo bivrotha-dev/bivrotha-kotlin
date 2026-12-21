@@ -34,7 +34,10 @@ class EnvelopesTest {
         "id" to id, "type" to "acme.form.submitted", "occurred_at" to "2026-12-19T10:00:00Z", "person" to mapOf("id" to "acc_1"),
     )
 
-    private fun section(name: String) = (parseJson(File("../conformance.json").readText()) as Map<*, *>)[name] as Map<*, *>
+    private fun section(name: String): Map<*, *> {
+        val f = File("testdata/conformance.json").takeIf { it.exists() } ?: File("../conformance.json")
+        return (parseJson(f.readText()) as Map<*, *>)[name] as Map<*, *>
+    }
 
     @Test
     fun signatureVector() {
@@ -75,7 +78,7 @@ class EnvelopesTest {
             val skew = (c["skew"] as Number?)?.toLong() ?: 0
             val body = c["body"] as String
             val valid = (c["expect"] as Map<*, *>)["error"] != "webhook_signature_invalid"
-            assertEquals(valid, verifyWebhook("whsec_test", body, signWebhook(c["secret"] as String, body, now + skew), 0, now), c["name"] as String)
+            assertEquals(valid, verifyWebhook("whsec_test", if (c["tamper"] == true) "$body " else body, signWebhook(c["secret"] as String, body, now + skew), 0, now), c["name"] as String)
             n++
         }
         assertTrue(n > 0)
