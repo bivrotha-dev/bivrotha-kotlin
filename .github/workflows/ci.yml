@@ -1,0 +1,64 @@
+name: ci
+on:
+  push: { branches: [main, "ci/**"], tags: ["v*"] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14" }
+      - run: gradle test --no-daemon
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14" }
+      - name: tag matches build.gradle.kts version
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" build.gradle.kts
+      - name: CHANGELOG has an entry for the tag, with its migration and deprecation notes
+        run: |
+          node .github/promote.mjs guard "${GITHUB_REF_NAME#v}"
+          node .github/promote.mjs notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+        env: { BREAKING_ACK: "${{ vars.BREAKING_ACK }}" }
+      - run: gradle jar --no-daemon
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: "build/libs/*.jar" }
+      - run: gh release create "$GITHUB_REF_NAME" build/libs/*.jar --notes-file "$RUNNER_TEMP/notes.md"
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - if: vars.PUBLISH_MAVEN == 'true'
+        # Signed artifacts + checksums into build/staging, zipped as a Central Portal bundle.
+        run: gradle publishAllPublicationsToStagingRepository --no-daemon
+        env:
+          {
+            SIGNING_KEY: "${{ secrets.MAVEN_SIGNING_KEY }}",
+            SIGNING_PASSWORD: "${{ secrets.MAVEN_SIGNING_PASSWORD }}",
+          }
+      - if: vars.PUBLISH_MAVEN == 'true'
+        run: |
+          (cd build/staging && zip -qr ../central-bundle.zip .)
+          curl --fail-with-body -sS -X POST "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC" \
+            -H "Authorization: Bearer $(printf '%s:%s' "$CENTRAL_USER" "$CENTRAL_PASSWORD" | base64 -w0)" \
+            -F "bundle=@build/central-bundle.zip"
+        env:
+          {
+            CENTRAL_USER: "${{ secrets.CENTRAL_TOKEN_USER }}",
+            CENTRAL_PASSWORD: "${{ secrets.CENTRAL_TOKEN_PASSWORD }}",
+          }
+  package-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node .github/check-links.mjs --package .
