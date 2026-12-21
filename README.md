@@ -107,6 +107,7 @@ bvr.track("checkout", mapOf("total" to 12), traceparent = "00-<trace id>-<parent
 - `eventIdFrom(namespace, vararg parts)` is a UUIDv5; use it as the event id of a fact other systems also report.
 - A flush sends `{"events": [...], "defaults": {...}}` (EV-20): fields shared by every event are in `defaults` once, with one `sentAt` stamped when the batch is sent. `toWireBatch(events, sentAt)` builds it; the disk queue keeps plain events.
 - `validTraceparent(value)` returns the value when it is valid W3C trace context, else null.
+- `sendEnvelopes(ingestUrl, secret, envelopes)` (server-side: a source secret does not belong in an app) posts 1 to 100 signed envelopes to a connector source and returns one `EnvelopeResult` per envelope in request order (`lane` is `"anonymous"` when the consent lane did not profile a single envelope). A refused request throws `BivrothaException` (`bad_signature`, `too_many`). `signWebhook(secret, body, unixSeconds)` and `verifyWebhook(secret, body, header, toleranceSeconds, nowSeconds)` are the `X-Bivrotha-Signature` helpers (`t=<unix>,v1=<hex hmac-sha256 of "<t>.<body>">`; constant-time compare).
 - `HostInfo` fills `context.surface`, `app` (including `installSource`), `os`, `device` and `screen`; build one by hand for another host.
 - Every event carries `context.sessionId`; it rolls after the inactivity timeout.
 

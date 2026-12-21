@@ -10,6 +10,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Signed envelopes (IN-P22): `sendEnvelopes(ingestUrl, secret, envelopes)` posts 1 to 100 envelopes to a connector source, signed like a webhook (`X-Bivrotha-Signature: t=<unix>,v1=<hex hmac-sha256 of "<t>.<body>">`), and returns one `EnvelopeResult` per envelope in request order; a refused request throws `BivrothaException` (`too_many` for an empty or oversized batch, without a request). `signWebhook` and `verifyWebhook` (constant-time, any `v1` of a rotated header, 300 s tolerance) are the signature helpers. This is a server-side call: do not ship a source secret in an app. No new dependency.
 - `Units.of(amount, unit)` (EV-54, F-P21): the `{amount, unit}` value of a schema field of type units (points, credits, tokens), beside `Money`; the unit is upper-cased and the amount is a decimal string the edge rounds to the unit's registered decimals.
 - Flag rules: the `known` and `unknown` condition operators (MK-20) match like `exists` and `not_exists`; the shared vectors pin them.
 - Exposure epoch (AJ-83): `Flag.epoch` (raised each time an experiment on the flag starts or resumes) is part of the exposure memory's key, so a new epoch sends each `$exposure` again.
