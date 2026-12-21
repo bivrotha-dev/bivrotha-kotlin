@@ -56,6 +56,16 @@ class EnvelopesTest {
     }
 
     @Test
+    fun webhookRotationVectors() {
+        val cases = section("webhookRotation")["cases"] as List<*>
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            c as Map<*, *>
+            assertEquals(c["expect"], verifyWebhook(c["secret"] as String, c["body"] as String, c["header"] as String, 0, (c["now"] as Number).toLong()), c["name"] as String)
+        }
+    }
+
+    @Test
     fun sharedWebhookVectors() {
         var n = 0
         for (c in section("webhooks")["cases"] as List<*>) {
