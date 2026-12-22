@@ -19,7 +19,7 @@ class IdentifiersTest {
                 "normalizeEmail" -> Identifiers.normalizeEmail(input as String)
                 "normalizePhone" -> Identifiers.normalizePhone(input as String, code)
                 "hashIdentifier" -> Identifiers.hashIdentifier(c["kind"] as String, input as String, code)
-                else -> Identifiers.scrubPii(input)
+                else -> Identifiers.scrubPii(input, (c["allow"] as List<String>?) ?: emptyList(), (c["deny"] as List<String>?) ?: emptyList())
             }
             assertEquals(c["expect"], got, c["name"] as String)
         }

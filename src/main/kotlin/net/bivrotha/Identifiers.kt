@@ -5,7 +5,16 @@ import java.security.MessageDigest
 /** Identifier helpers (shared vectors: sdk/conformance.d/dx-sdk-helpers.json, run by every SDK). */
 object Identifiers {
     private val emailInText = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
-    private val sensitive = listOf("password", "passwd", "secret", "token", "ssn", "cvv", "cvc", "cardnumber", "authorization", "apikey")
+    // A key is secret by its whole segments (camelCase, _, -, .), never by a substring: max_tokens, token_count,
+    // tokenizer and passwordless_enabled are not.
+    private val words = setOf("password", "passwd", "pwd", "passphrase", "secret", "ssn", "cvv", "cvc", "authorization")
+    private val joined = setOf("apikey", "accesskey", "privatekey", "secretkey", "cardnumber", "cardnum", "accesstoken", "refreshtoken", "idtoken", "authtoken", "apitoken", "bearertoken", "sessiontoken", "csrftoken")
+    private val camel = Regex("([a-z0-9])([A-Z])")
+
+    private fun secretKey(key: String): Boolean {
+        val seg = camel.replace(key, "$1 $2").split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }.map { it.lowercase() }
+        return seg == listOf("token") || seg.withIndex().any { (i, w) -> w in words || w in joined || (i > 0 && (seg[i - 1] + w) in joined) }
+    }
 
     /** Trimmed, lower-cased address; for gmail.com and googlemail.com also without dots and +tag. null when it is not an address. */
     fun normalizeEmail(raw: String): String? {
@@ -45,14 +54,22 @@ object Identifiers {
         return MessageDigest.getInstance("SHA-256").digest(v.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    /** A copy (maps, lists and strings) with sensitive keys set to "[redacted]" and email addresses in text to "[email]". */
-    fun scrubPii(value: Any?): Any? = when (value) {
-        is String -> emailInText.replace(value, "[email]")
-        is List<*> -> value.map { scrubPii(it) }
-        is Map<*, *> -> value.entries.associate { (k, v) ->
-            val key = k.toString().lowercase().replace("_", "").replace("-", "")
-            k to (if (sensitive.any { it in key }) "[redacted]" else scrubPii(v))
+    /**
+     * A copy (maps, lists and strings) with secret keys set to "[redacted]" and email addresses in text to "[email]".
+     * [allow] and [deny] are key names (any case, exact) that are never or always redacted; deny wins.
+     */
+    fun scrubPii(value: Any?, allow: List<String> = emptyList(), deny: List<String> = emptyList()): Any? {
+        val a = allow.map { it.lowercase() }.toSet()
+        val d = deny.map { it.lowercase() }.toSet()
+        fun walk(v: Any?): Any? = when (v) {
+            is String -> emailInText.replace(v, "[email]")
+            is List<*> -> v.map { walk(it) }
+            is Map<*, *> -> v.entries.associate { (k, x) ->
+                val l = k.toString().lowercase()
+                k to (if (l in d || (l !in a && secretKey(k.toString()))) "[redacted]" else walk(x))
+            }
+            else -> v
         }
-        else -> value
+        return walk(value)
     }
 }
