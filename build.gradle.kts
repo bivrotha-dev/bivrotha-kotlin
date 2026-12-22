@@ -2,7 +2,7 @@ plugins { kotlin("jvm") version "2.2.0"; `maven-publish`; signing }
 
 // Kotlin sources keep the net.bivrotha package; the Maven coordinates use the verified com.bivrotha namespace.
 group = "com.bivrotha"
-version = "0.4.1"
+version = "0.5.0"
 
 repositories { mavenCentral() }
 
