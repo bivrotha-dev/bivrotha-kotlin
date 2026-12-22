@@ -11,7 +11,7 @@ import java.security.SecureRandom
 
 enum class Consent { GRANTED, DENIED, UNKNOWN }
 
-const val SDK_VERSION = "0.4.1"
+const val SDK_VERSION = "0.5.0"
 
 /** What a batch send got back: the status, and (when the transport reads them) the body and Retry-After header. */
 class TransportAnswer(val status: Int, val body: String = "", val retryAfterHeader: String? = null)
