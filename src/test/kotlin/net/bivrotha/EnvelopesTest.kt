@@ -85,6 +85,41 @@ class EnvelopesTest {
     }
 
     @Test
+    fun constructEventRunsEverySharedWebhookCase() {
+        val cases = section("webhooks")["cases"] as List<*>
+        assertTrue(cases.size >= 17)
+        for (c in cases) {
+            c as Map<*, *>
+            val name = c["name"] as String
+            val secret = c["secret"] as String
+            val body = c["body"] as String
+            val now = (c["now"] as Number).toLong()
+            val t = now + ((c["skew"] as Number?)?.toLong() ?: 0)
+            val sig = when (c["signature"]) {
+                "v1" -> signWebhook(secret, body, t)
+                "v1_overlap" -> signWebhook("another", body, t) + ",v1=" + signWebhook(secret, body, t).split(",v1=")[1]
+                "bad" -> signWebhook("another", body, t)
+                "sha256" -> "sha256=" + javax.crypto.Mac.getInstance("HmacSHA256").also { it.init(javax.crypto.spec.SecretKeySpec(secret.toByteArray(), "HmacSHA256")) }
+                    .doFinal(body.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                else -> null
+            }
+            val bare = c["bare"] == true
+            val headers = if (bare) emptyMap() else (c["headers"] as Map<*, *>).entries.associate { it.key as String to it.value as String }
+            val seen = if (c["tamper"] == true) "$body " else body
+            val expect = c["expect"] as Map<*, *>
+            val build = { constructEvent(secret, seen, headers, sig, if (bare) c["event"] as String else null, null, c["strict"] == true, 0, now) }
+            if (expect["error"] != null) {
+                assertEquals(expect["error"], assertFailsWith<BivrothaException>(name) { build() }.code, name)
+            } else {
+                val ev = build()
+                assertEquals(expect["type"], ev.type, name)
+                assertEquals(expect["family"], ev.family, name)
+                assertEquals(expect["deliveryId"], ev.deliveryId, name)
+            }
+        }
+    }
+
+    @Test
     fun signsTheRawBodyAndReturnsThePerItemResults() {
         val f = Fake(202, """{"accepted":1,"results":[{"id":"a","status":"accepted","events":1},{"id":"b","status":"ignored","events":0}]}""")
         try {

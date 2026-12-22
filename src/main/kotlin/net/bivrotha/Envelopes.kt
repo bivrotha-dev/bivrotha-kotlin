@@ -56,6 +56,57 @@ fun verifyWebhook(
     return ok
 }
 
+/**
+ * A verified webhook: its [type] (a deprecated `segment_*` name already replaced by its successor), the
+ * [family] that sends it (null for a type this SDK version does not know), the [deliveryId] and the
+ * parsed [data].
+ */
+data class WebhookEvent(val type: String, val family: String?, val deliveryId: String?, val data: Any?)
+
+private fun webhookRefusal(status: Int, code: String, message: String) = BivrothaException(status, code, false, null, message)
+
+private fun webhookHeader(headers: Map<String, String>, name: String): String? =
+    headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) && it.value.isNotEmpty() }?.value
+
+/** The type of a body that carries no X-Bivrotha-Event (journey sends, or a bare signature). */
+private fun webhookTypeOf(data: Any?): String? {
+    val m = data as? Map<*, *> ?: return null
+    (m["type"] as? String)?.let { return it }
+    if (m["source"] == "bivrotha" && (m["status"] == "firing" || m["status"] == "resolved")) return "alert.${m["status"]}"
+    if (m["name"] == "journey.send") return if ((m["attributes"] as? Map<*, *>)?.containsKey("reason") == true) "journey.message_failed" else "journey.message_sent"
+    if (m["kind"] is String && m.containsKey("change_id")) return m["kind"] as String
+    return null
+}
+
+/**
+ * Verifies a webhook against its raw [body] and returns the typed event. Pass the request [headers], or
+ * [signature] alone with [event] naming the type. Throws [BivrothaException] with code
+ * `webhook_signature_invalid` (401: bad or missing signature, or a timestamp outside the tolerance) or
+ * `webhook_payload_invalid` (400: the body is not JSON). The legacy `sha256=<hmac of body>` of status
+ * subscriptions is accepted. A type this SDK version does not know comes back with a null family, so a
+ * type added later never breaks a receiver; with [strict] it throws `webhook_unknown_type` instead.
+ */
+fun constructEvent(
+    secret: String, body: String, headers: Map<String, String> = emptyMap(), signature: String? = null,
+    event: String? = null, deliveryId: String? = null, strict: Boolean = false, toleranceSeconds: Long = 0,
+    nowSeconds: Long = System.currentTimeMillis() / 1000,
+): WebhookEvent {
+    val sig = signature ?: webhookHeader(headers, WEBHOOK_SIGNATURE_HEADER)
+    val ok = if (sig != null && sig.startsWith("sha256="))
+        java.security.MessageDigest.isEqual(sig.substring(7).toByteArray(Charsets.UTF_8), webhookMac(secret, body).toByteArray(Charsets.UTF_8))
+    else verifyWebhook(secret, body, sig, toleranceSeconds, nowSeconds)
+    if (!ok) throw webhookRefusal(401, "webhook_signature_invalid", "webhook signature does not match the body, or its timestamp is outside the tolerance")
+    val data = try { parseJson(body) } catch (e: Exception) { throw webhookRefusal(400, "webhook_payload_invalid", "webhook body is not JSON") }
+    val named = webhookHeader(headers, "X-Bivrotha-Event") ?: event ?: webhookTypeOf(data)
+        ?: throw webhookRefusal(400, "webhook_unknown_type", "the webhook names no event type")
+    val kind = WebhookTypes.successors[named] ?: named
+    val family = WebhookTypes.types[kind]
+    if (family == null && strict) throw webhookRefusal(400, "webhook_unknown_type", "unknown webhook event type $kind")
+    val delivery = webhookHeader(headers, "X-Bivrotha-Delivery") ?: deliveryId
+        ?: if (family == "management") (data as? Map<*, *>)?.get("id") as? String else null
+    return WebhookEvent(kind, family, delivery, data)
+}
+
 // ---- signed envelopes ----
 
 /** The most envelopes one request carries (the edge answers 400 too_many past it). */
