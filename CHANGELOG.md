@@ -4,6 +4,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- Identifier helpers (shared vectors, `identifierHelpers`): `Identifiers`: `normalizeEmail`, `normalizePhone`, `hashIdentifier`, `scrubPii`.
+
 ### Fixed
 
 - The campaign of the link that opened the app (`openUrl`) is kept in the context of the first session; it was cleared as the session was created.
