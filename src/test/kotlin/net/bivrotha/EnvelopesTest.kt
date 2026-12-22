@@ -126,7 +126,9 @@ class EnvelopesTest {
             try {
                 val sent = List((c["envelopes"] as Number).toInt()) { env("e${it + 1}") }
                 if (c["error"] != null) {
-                    assertEquals(c["error"], assertFailsWith<BivrothaException>(name) { sendEnvelopes(f.url, "s", sent) }.code, name)
+                    val e = assertFailsWith<BivrothaException>(name) { sendEnvelopes(f.url, "s", sent) }
+                    assertEquals(c["error"], e.code, name)
+                    c["message"]?.let { assertEquals(it, e.detail, name) }
                 } else {
                     val want = (c["returns"] as List<*>).map {
                         it as Map<*, *>

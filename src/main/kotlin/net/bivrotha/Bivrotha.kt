@@ -88,7 +88,9 @@ open class BivrothaException(
     val retryable: Boolean = status == 408 || status == 429 || status >= 500,
     /** Seconds to wait: the body's retryAfter, else the Retry-After header; null when neither. */
     val retryAfter: Int? = null,
-) : Exception("bivrotha: status $status" + (code?.let { " $it" } ?: "")) {
+    /** What the server (or the SDK, for a refusal made before a request) said, same wording as the other SDKs. */
+    val detail: String? = null,
+) : Exception("bivrotha: status $status" + (code?.let { " $it" } ?: "") + (detail?.let { ": $it" } ?: "")) {
     companion object {
         /** The error for a non-2xx answer; [body] is the raw response text (any non-JSON text is fine). */
         fun from(status: Int, body: String, retryAfterHeader: String? = null): BivrothaException {

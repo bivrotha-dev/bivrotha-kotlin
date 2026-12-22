@@ -92,7 +92,8 @@ fun sendEnvelopes(
     nowSeconds: Long = System.currentTimeMillis() / 1000, client: HttpClient = envelopeHttp,
 ): List<EnvelopeResult> {
     if (envelopes.isEmpty() || envelopes.size > MAX_ENVELOPE_BATCH) {
-        throw BivrothaException(400, "too_many")
+        throw BivrothaException(
+            400, "too_many", false, null, "a batch holds 1 to $MAX_ENVELOPE_BATCH envelopes, got ${envelopes.size}")
     }
     val body = wireJson(if (envelopes.size == 1) envelopes[0] else envelopes)
     val req = HttpRequest.newBuilder(URI(ingestUrl)).timeout(Duration.ofSeconds(30))
