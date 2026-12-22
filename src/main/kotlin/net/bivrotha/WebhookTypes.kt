@@ -518,6 +518,8 @@ internal object WebhookTypes {
     "token.update" to "management",
     "trait_changed" to "data",
     "trash.clear" to "management",
+    "user.signup" to "management",
+    "user.verified" to "management",
     "vault_key.check_failed" to "management",
     "vault_key.set" to "management",
     "warehouse.contract_deprecated" to "management",
