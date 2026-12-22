@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 class ErrorModelTest {
     @Test
     fun sharedErrorModel() {
-        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["errorModel"] as Map<*, *>
+        val root = (parseJson(File("testdata/conformance.json").readText()) as Map<*, *>)["errorModel"] as Map<*, *>
         val cases = root["cases"] as List<*>
         assertTrue(cases.isNotEmpty())
         for (c in cases) {
