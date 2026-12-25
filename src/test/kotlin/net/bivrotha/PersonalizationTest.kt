@@ -20,56 +20,15 @@ class ReadEdge : Reader {
 
 class PersonalizationTest {
     private fun tmp(): File = Files.createTempDirectory("bvr").toFile().also { it.deleteRecursively() }
-    private val flagJson = """{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}]}]}"""
     private fun make(r: ReadEdge, e: Edge, d: File = tmp()) = Bivrotha("pk", d, "https://e", batchSize = 1, transport = e, reader = r)
 
     @Test fun failsClosedWithoutPersonalization() {
-        val r = ReadEdge().apply { routes["/v1/flags"] = flagJson }
+        val r = ReadEdge()
         val c = make(r, Edge())
-        assertEquals("control", c.variant("checkout"))
         c.setConsent(Consent.GRANTED)
-        assertEquals("off", c.variant("checkout", fallback = "off"))
         assertTrue(c.features(listOf("*")).isEmpty())
         assertTrue(c.recommend(listOf("a")).isEmpty())
         assertTrue(r.calls.isEmpty())
-    }
-
-    @Test fun flagsEvaluateLocallyWithOneExposure() {
-        val r = ReadEdge().apply { routes["/v1/flags"] = flagJson }
-        val e = Edge()
-        val c = make(r, e)
-        c.setConsent(Consent.GRANTED); c.setPersonalization(true)
-        assertEquals("treatment", c.variant("checkout"))
-        assertEquals("treatment", c.variant("checkout"))
-        assertEquals("x", c.variant("missing", fallback = "x"))
-        assertEquals(1, r.calls.size)
-        assertEquals(1, e.bodies.count { "\"\$exposure\"" in it })
-    }
-
-    // AJ-83: the epoch is part of the exposure memory's key: a raised epoch sends the exposure again
-    @Test fun aRaisedEpochSendsTheExposureAgainAndTheSameEpochDoesNot() {
-        fun doc(epoch: Int) = """{"flags":[{"key":"checkout","enabled":true,"default_variant":"control","variants":[{"key":"treatment","weight":1}],"epoch":$epoch}]}"""
-        val r = ReadEdge().apply { routes["/v1/flags"] = doc(0) }
-        val e = Edge()
-        val c = make(r, e)
-        c.setConsent(Consent.GRANTED); c.setPersonalization(true)
-        fun exposures() = e.bodies.count { "\"\$exposure\"" in it }
-        repeat(2) { c.variant("checkout") }
-        assertEquals(1, exposures())
-        r.routes["/v1/flags"] = doc(1)
-        c.refreshFlags()
-        repeat(2) { c.variant("checkout") }
-        assertEquals(2, exposures())
-        c.refreshFlags()
-        repeat(2) { c.variant("checkout") }
-        assertEquals(2, exposures())
-    }
-
-    @Test fun flagReadFailureReturnsFallback() {
-        val r = ReadEdge().apply { status = 500 }
-        val c = make(r, Edge())
-        c.setConsent(Consent.GRANTED); c.setPersonalization(true)
-        assertEquals("safe", c.variant("checkout", fallback = "safe"))
     }
 
     @Test fun featuresAndRecommend() {
@@ -142,61 +101,9 @@ class PersonalizationTest {
         assertFalse(File(d, "bvr_pz").exists())
     }
 
-    @Test fun evaluateAudienceRolloutAndGlob() {
-        val f = Flag("checkout", true, "control", listOf(Variant("t", 1.0)))
-        assertEquals("control", Flags.evaluate(f.copy(audience = "vip"), "u1").first)
-        assertEquals("t", Flags.evaluate(f.copy(audience = "vip"), "u1", listOf("vip")).first)
-        assertFalse(Flags.evaluate(f.copy(rolloutPct = 0.0), "u1").second)
-        assertTrue(Flags.globMatch("a.b*", "a.bc"))
-        assertFalse(Flags.globMatch("a.b*", "axbc"))
-    }
-
-    // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
-    @Test fun sharedFlagsV2Vectors() {
-        val root = parseJson(File("../flags-v2-vectors.json").readText()) as Map<*, *>
-        for (b in (root["bucket"] as List<*>).map { it as Map<*, *> }) {
-            val got = Flags.bucket(b["salt"] as String, b["flag"] as String, b["subject"] as String)
-            assertEquals(b["value"], "%.12f".format(java.util.Locale.ROOT, got))
-        }
-        val flags = parseFlagList(root["flags"])
-        val cases = (root["cases"] as List<*>).map { it as Map<*, *> }
-        assertTrue(cases.isNotEmpty())
-        for (c in cases) {
-            val x = c["ctx"] as Map<*, *>
-            val ctx = FlagContext(
-                subject = x["subject"] as? String ?: "",
-                personalization = x["personalization"] == true,
-                segments = (x["segments"] as? List<*>).orEmpty().filterIsInstance<String>(),
-                traits = (x["traits"] as? Map<*, *>).orEmpty().entries.associate { it.key as String to it.value },
-                environment = x["environment"] as? String,
-                now = (x["now"] as? Double)?.toLong(),
-            )
-            val want = c["expect"] as Map<*, *>
-            assertEquals(
-                FlagDecision(want["variant"] as String, want["value"], want["exposure"] == true),
-                Flags.evaluate(flags.getValue(c["flag"] as String), ctx),
-                c["name"] as String,
-            )
-        }
-    }
-
-    @Test fun ruleVariantsAndTypedValues() {
-        val r = ReadEdge().apply {
-            routes["/v1/flags"] = """{"environment":"prod","flags":[{"key":"limit","enabled":true,""" +
-                """"default_variant":"low","type":"number","rollout_pct":0,"variants":[""" +
-                """{"key":"low","weight":1,"value":10},{"key":"high","weight":1,"value":20}],""" +
-                """"rules":[{"conditions":[{"attr":"trait.plan","op":"eq","value":"pro"}],""" +
-                """"variant":"high"}]}]}"""
-        }
-        val c = make(r, Edge())
-        c.setConsent(Consent.GRANTED)
-        c.setPersonalization(true)
-        val pro = mapOf("plan" to "pro")
-        assertEquals("high", c.variant("limit", traits = pro))
-        assertEquals(20.0, c.value("limit", 0.0, traits = pro))
-        assertEquals(10.0, c.value("limit", 0.0))
-        assertEquals("x", c.value("limit", "x"))
-        assertEquals(5.0, c.value("missing", 5.0))
+    @Test fun globs() {
+        assertTrue(globMatch("a.b*", "a.bc"))
+        assertFalse(globMatch("a.b*", "axbc"))
     }
 
     @Test fun screensDeepLinksPushAndWireShape() {

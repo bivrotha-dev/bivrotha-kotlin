@@ -104,9 +104,6 @@ class BivrothaTest {
         val cases = root["cases"] as List<*>
         val inv = root["invariants"] as Map<*, *>
         assertTrue(cases.isNotEmpty())
-        for (v in (root["bucket"] as List<*>).map { it as Map<*, *> }) {
-            assertEquals(v["value"], "%.12f".format(java.util.Locale.ROOT, Flags.bucket(v["salt"] as String, v["flag"] as String, v["subject"] as String)))
-        }
         for (c in cases.map { it as Map<*, *> }) {
             // a case that `requires` an ability (e.g. "timer": a fake clock) is skipped: this runner has none
             if (c["requires"] != null) continue

@@ -20,7 +20,7 @@ publishing {
             from(components["java"])
             pom {
                 name.set("Bivrotha Kotlin SDK")
-                description.set("Consent-first Bivrotha client for Android and the JVM: offline queue, flags, profile and recommendations.")
+                description.set("Consent-first Bivrotha client for Android and the JVM: offline queue, profile and recommendations.")
                 url.set("https://github.com/bivrotha-dev/bivrotha-kotlin")
                 licenses { license { name.set("Apache-2.0"); url.set("https://www.apache.org/licenses/LICENSE-2.0") } }
                 developers { developer { id.set("bivrotha"); name.set("Bivrotha"); email.set("sdk@bivrotha.com") } }
