@@ -100,7 +100,7 @@ class BivrothaTest {
 
     // Shared with sdk/react-native and sdk/swift; the JDK has no JSON parser, so a tiny one reads the cases.
     @Test fun sharedConformance() {
-        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["mobile"] as Map<*, *>
+        val root = (parseJson(File("testdata/conformance.json").readText()) as Map<*, *>)["mobile"] as Map<*, *>
         val cases = root["cases"] as List<*>
         val inv = root["invariants"] as Map<*, *>
         assertTrue(cases.isNotEmpty())
@@ -147,7 +147,7 @@ class BivrothaTest {
 
     // The app id header (EV-70): sdk/conformance.json "appId" section; a case naming `sdks` without kotlin is skipped.
     @Test fun appIdConformance() {
-        val root = (parseJson(File("../conformance.json").readText()) as Map<*, *>)["appId"] as Map<*, *>
+        val root = (parseJson(File("testdata/conformance.json").readText()) as Map<*, *>)["appId"] as Map<*, *>
         for (c in (root["cases"] as List<*>).map { it as Map<*, *> }) {
             if ((c["sdks"] as List<*>?)?.contains("kotlin") == false) continue
             val name = c["name"] as String
