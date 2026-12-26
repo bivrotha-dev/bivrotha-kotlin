@@ -7,9 +7,15 @@ recommendations.
 
 ## Install
 
+Not on Maven Central yet. Build and install locally from the mirror:
+
+```
+git clone https://github.com/bivrotha-dev/bivrotha-kotlin && cd bivrotha-kotlin && gradle publishToMavenLocal
+```
+
 ```kotlin
-// build.gradle.kts
-implementation("com.bivrotha:bivrotha-kotlin:0.2.0") // package net.bivrotha
+// build.gradle.kts, with mavenLocal() in your repositories
+implementation("com.bivrotha:bivrotha-kotlin:0.5.0") // package net.bivrotha
 ```
 
 ## Quick start
