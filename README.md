@@ -2,7 +2,7 @@
 
 Consent-first event collection for Android and the JVM. Zero runtime dependencies (JDK
 `java.net.http` only, Android API 26+ via desugaring or a custom `Transport`/`Reader`), an offline
-file queue, screen and deep-link events, push-token capture, profile features and
+file queue, screen and deep-link events, profile features and
 recommendations.
 
 ## Install
@@ -26,7 +26,6 @@ bvr.track("listing_viewed", mapOf("listingId" to "l_1"))
 bvr.screen("Cart")
 bvr.identify("acct_123")
 intent.data?.let { bvr.openUrl(it.toString()) } // utm_* attribution only
-bvr.setPushToken(fcmToken)
 
 val interests = bvr.features(listOf("affinity:*", "intent"))
 val ranked = bvr.recommend(listOf("l_1", "l_2"), limit = 2)
@@ -45,13 +44,6 @@ the process lifecycle itself and sends `app_installed` / `app_updated {previous_
 `PackageInfo`, kept in `dir` once consent is granted), the cold `app_opened`, a warm one on each foreground and
 `app_backgrounded`; the snippet below is then not needed. `autoLifecycle = false` turns it all off; creating an
 `AppLifecycle` yourself replaces the automatic wiring.
-
-```kotlin
-bvr.pushReceived(remoteMessage.data)                  // push_received
-bvr.pushOpened(intent.extras.toMap(), action = null)  // push_opened, then app_opened {from: "push"}
-```
-
-Both return false and send nothing for a notification Bivrotha did not send.
 
 ```kotlin
 val life = AppLifecycle(bvr) // app_opened (cold, then each foreground) / app_backgrounded + flush
@@ -83,7 +75,6 @@ cd sdk/kotlin && gradle test   # JDK 17; includes the mobile cases of the shared
 | `profile(include, keys, explain)`                               | `GET /v1/profiles/{subject}`             | null without personalization consent                                                          |
 | `preferences()`, `setPreferences(values)`, `setSizes(sizes)`, `clearPreferences()` | `/v1/profiles/{subject}/preferences`     | analytics consent is enough; uses `requester`                                                 |
 | `savedSearches()`, `saveSearch(id, search)`, `removeSearch(id)` | `/v1/profiles/{subject}/standing-queries` | saved searches (MK-43); analytics consent is enough; uses `requester` |
-| `messages(limit)`, `markRead(ids)`                              | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough                                          |
 | `maxAccountsPerDevice` (default 3)                              |                                          | an account past the cap gets a fresh anonymous id; the remote config value wins               |
 | `appId` (default none; on Android pass `context.packageName`)   |                                          | sent as `X-Bivrotha-App` on every request; a public source that lists app ids accepts the app |
 

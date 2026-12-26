@@ -68,12 +68,11 @@ private fun webhookRefusal(status: Int, code: String, message: String) = Bivroth
 private fun webhookHeader(headers: Map<String, String>, name: String): String? =
     headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) && it.value.isNotEmpty() }?.value
 
-/** The type of a body that carries no X-Bivrotha-Event (journey sends, or a bare signature). */
+/** The type of a body that carries no X-Bivrotha-Event (a bare signature). */
 private fun webhookTypeOf(data: Any?): String? {
     val m = data as? Map<*, *> ?: return null
     (m["type"] as? String)?.let { return it }
     if (m["source"] == "bivrotha" && (m["status"] == "firing" || m["status"] == "resolved")) return "alert.${m["status"]}"
-    if (m["name"] == "journey.send") return if ((m["attributes"] as? Map<*, *>)?.containsKey("reason") == true) "journey.message_failed" else "journey.message_sent"
     if (m["kind"] is String && m.containsKey("change_id")) return m["kind"] as String
     return null
 }

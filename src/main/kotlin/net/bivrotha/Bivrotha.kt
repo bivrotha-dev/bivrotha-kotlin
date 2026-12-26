@@ -389,7 +389,6 @@ class Bivrotha(
     private fun visitorHeaders(): Map<String, String> =
         appHeaders() + (visitorToken?.let { mapOf("X-Bivrotha-Visitor" to it) } ?: emptyMap())
     private var screenName: String? = null
-    private var lastPush: Pair<String, String>? = null
     private var groupId: String? = null
     private var killed = false
     private var sid: String? = null
@@ -454,74 +453,6 @@ class Bivrotha(
         val from = screenName
         screenName = name
         track("screen_view", attrs + mapOf("screen" to name) + (if (from != null) mapOf("from" to from) else emptyMap()))
-    }
-
-    /** Records the FCM registration token so journeys can reach this install; sent only after consent. */
-    @Synchronized
-    fun setPushToken(token: String, provider: String = "fcm") {
-        lastPush = token to provider
-        track("\$push_token", mapOf("provider" to provider, "token" to token))
-    }
-
-    /** Switches the token last given to [setPushToken] off (false) or on (true); the token is kept. Nothing is sent before a token was registered. */
-    @Synchronized
-    fun setPushSubscribed(subscribed: Boolean) {
-        val (token, provider) = lastPush ?: return
-        track("\$push_token", mapOf("provider" to provider, "token" to token, "subscribed" to subscribed))
-    }
-
-    /** Reports `push_opened` from the notification's data map (the keys Bivrotha put there). Returns false, sending nothing, for a notification Bivrotha did not send. */
-    fun trackPushOpened(data: Map<String, Any?>): Boolean {
-        val id = data["bivrotha_message_id"] as? String ?: return false
-        val a = mutableMapOf<String, Any?>("message_id" to id)
-        (data["journey_id"] as? String)?.let { a["journey_id"] = it }
-        (data["step"] as? String)?.let { a["step"] = it }
-        track("push_opened", a)
-        return true
-    }
-
-    /** The notification's data map in the shapes the push libraries hand over: the first map that holds `bivrotha_message_id`. */
-    private fun pushData(p: Any?): Map<*, *>? {
-        val queue = arrayListOf<Any?>(p)
-        var i = 0
-        while (i < queue.size && i < 8) {
-            val m = queue[i++] as? Map<*, *> ?: continue
-            if (m["bivrotha_message_id"] is String) return m
-            for (k in listOf("data", "userInfo", "response", "notification", "request", "content")) m[k]?.let { queue.add(it) }
-        }
-        return null
-    }
-
-    private fun pushAttrs(d: Map<*, *>): MutableMap<String, Any?> {
-        val a = mutableMapOf<String, Any?>("message_id" to d["bivrotha_message_id"])
-        for (k in listOf("campaign_id", "journey_id")) (d[k] as? String)?.takeIf { it.isNotEmpty() }?.let { a[k] = it }
-        return a
-    }
-
-    /**
-     * Reports that a notification reached the device: `push_received` with the message, campaign and
-     * journey ids Bivrotha put in its data (`channel: "push"`). Pass the FCM `RemoteMessage.data` map
-     * (or a map holding it). Returns false, sending nothing, for a notification Bivrotha did not send.
-     */
-    fun pushReceived(payload: Any?): Boolean {
-        val d = pushData(payload) ?: return false
-        track("push_received", pushAttrs(d) + mapOf("channel" to "push"))
-        return true
-    }
-
-    /**
-     * Reports that the person opened the app from a notification: `push_opened` with the message,
-     * campaign and journey ids (and [action] when one of its buttons was pressed), then `app_opened`
-     * with `from: "push"`. Returns false, sending nothing, for a notification Bivrotha did not send.
-     */
-    @Synchronized
-    fun pushOpened(payload: Any?, action: String? = null): Boolean {
-        val d = pushData(payload) ?: return false
-        val a = pushAttrs(d)
-        if (!action.isNullOrEmpty()) a["action"] = action
-        track("push_opened", a)
-        track("app_opened", mapOf("from" to "push"))
-        return true
     }
 
     /**
@@ -868,29 +799,6 @@ class Bivrotha(
 
     /** Clears every stated preference. */
     fun clearPreferences(): Map<*, *>? = prefs("DELETE", null)
-
-    /**
-     * Native in-app channel: unread journey messages, newest first. Sending already required the
-     * journey's consent purpose, so reading needs only consent (a stable id). Empty before consent.
-     */
-    fun messages(limit: Int? = null): List<Map<*, *>> {
-        val path = synchronized(this) { if (status != Consent.GRANTED) return emptyList(); subjectPath() }
-        val lim = if (limit != null) "&limit=$limit" else ""
-        val (code, body) = reader.send(
-            endpoint + Routes.MESSAGES.replace("{subject}", path) + "?k=$k$lim", null, visitorHeaders())
-        if (code !in 200..299) throw BivrothaException(code)
-        return ((parseJson(body) as? Map<*, *>)?.get("messages") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
-    }
-
-    /** Marks messages read once shown or dismissed; returns how many changed. */
-    fun markRead(ids: List<String>): Int {
-        val path = synchronized(this) { if (status != Consent.GRANTED || ids.isEmpty()) return 0; subjectPath() }
-        val (code, res) = requester.request(
-            "POST", endpoint + Routes.MESSAGES.replace("{subject}", path) + "/read?k=$k",
-            deepJson(mapOf("ids" to ids.take(100))), visitorHeaders())
-        if (code !in 200..299) throw BivrothaException(code)
-        return ((parseJson(res) as? Map<*, *>)?.get("read") as? Number)?.toInt() ?: 0
-    }
 
     private fun prefs(method: String, body: String?, tail: String = "preferences"): Map<*, *>? {
         val path = synchronized(this) { if (status != Consent.GRANTED) return null; subjectPath() }

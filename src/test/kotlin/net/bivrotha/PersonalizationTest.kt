@@ -106,17 +106,15 @@ class PersonalizationTest {
         assertFalse(globMatch("a.b*", "axbc"))
     }
 
-    @Test fun screensDeepLinksPushAndWireShape() {
+    @Test fun screensDeepLinksAndWireShape() {
         val e = Edge()
         val c = make(ReadEdge(), e)
         c.setConsent(Consent.GRANTED)
         c.screen("Home"); c.screen("Cart")
         c.openUrl("myapp://product/1?utm_source=mail&token=secret#x")
-        c.setPushToken("tok")
         val evs = e.bodies.flatMap { eventsOf(it) }
         assertEquals(mapOf("screen" to "Cart", "from" to "Home"), evs[1]["attributes"])
         assertEquals(mapOf("link" to "myapp://product/1", "utm_source" to "mail"), evs[2]["attributes"])
-        assertEquals(mapOf("provider" to "fcm", "token" to "tok"), evs[3]["attributes"])
         for (ev in evs) {
             assertEquals(listOf("PURPOSE_ANALYTICS"), ev["purposes"])
             val keys = (ev["context"] as Map<*, *>).keys

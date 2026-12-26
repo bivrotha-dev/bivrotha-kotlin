@@ -13,7 +13,6 @@ delete the queue, the anonymous id and the personalization flag from `dir`.
 | User IDs                         | Only if you call `identify`     | No     | Analytics, App functionality | The account id you pass                                                       |
 | App interactions                 | Yes                             | No     | Analytics                    | Event names, screen views, lifecycle events                                   |
 | Other actions (deep links)       | Only if you call `openUrl`      | No     | Analytics                    | `utm_*` parameters and the link path; the rest of the query is dropped        |
-| Device or other IDs (push token) | Only if you call `setPushToken` | No     | App functionality            | Used to message this install                                                  |
 | Approximate location             | No                              |        |                              | The edge may derive country from the IP; the SDK sends no location            |
 
 Answers for the form's security section:
